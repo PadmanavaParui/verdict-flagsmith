@@ -5,6 +5,12 @@ export const DEFAULT_AGENT_ENABLED = false;
 /** Current hardcoded per-purchase spend limit in cents ($40.00), matching the seed mandate. */
 export const DEFAULT_MAX_SPEND = 4000;
 
+export type GateFlags = {
+  gate_mode: "enforce" | "observe";
+  max_spend_per_purchase: number;
+  agent_enabled: boolean;
+};
+
 export function createFlagsmithInstance(environmentKey: string): Flagsmith {
   return new Flagsmith({
     environmentKey,
@@ -12,7 +18,9 @@ export function createFlagsmithInstance(environmentKey: string): Flagsmith {
     retries: 1,
     defaultFlagHandler: (featureName: string) => {
       if (featureName === "gate_mode") return new DefaultFlag(DEFAULT_GATE_MODE, true);
-      if (featureName === "max_spend" || featureName === "spend_limit") return new DefaultFlag(DEFAULT_MAX_SPEND, true);
+      if (featureName === "max_spend_per_purchase" || featureName === "max_spend" || featureName === "spend_limit") {
+        return new DefaultFlag(DEFAULT_MAX_SPEND, true);
+      }
       if (featureName === "agent_enabled" || featureName === "is_agent_enabled") return new DefaultFlag(null, DEFAULT_AGENT_ENABLED);
       return new DefaultFlag(null, false);
     },
@@ -80,7 +88,10 @@ export async function get_max_spend(): Promise<number> {
   const flags = await getEnvironmentFlags();
   if (!flags) return DEFAULT_MAX_SPEND;
   try {
-    const val = flags.getFeatureValue("max_spend") ?? flags.getFeatureValue("spend_limit");
+    const val =
+      flags.getFeatureValue("max_spend_per_purchase") ??
+      flags.getFeatureValue("max_spend") ??
+      flags.getFeatureValue("spend_limit");
     if (typeof val === "number" && Number.isFinite(val)) {
       return val;
     }
@@ -93,6 +104,8 @@ export async function get_max_spend(): Promise<number> {
     return DEFAULT_MAX_SPEND;
   }
 }
+
+export const get_max_spend_per_purchase = get_max_spend;
 
 /**
  * Returns whether the AI shopping agent is enabled.
@@ -114,4 +127,27 @@ export async function is_agent_enabled(): Promise<boolean> {
 // Aliases
 export const getGateMode = get_gate_mode;
 export const getMaxSpend = get_max_spend;
+export const getMaxSpendPerPurchase = get_max_spend_per_purchase;
 export const isAgentEnabled = is_agent_enabled;
+
+/** Reads all three flags in one environment call at request time. */
+export async function get_gate_flags(): Promise<GateFlags> {
+  const flags = await getEnvironmentFlags();
+  if (!flags) {
+    return {
+      gate_mode: DEFAULT_GATE_MODE as "enforce",
+      max_spend_per_purchase: DEFAULT_MAX_SPEND,
+      agent_enabled: DEFAULT_AGENT_ENABLED,
+    };
+  }
+  const [gate_mode, max_spend_per_purchase, agent_enabled] = await Promise.all([
+    get_gate_mode(),
+    get_max_spend_per_purchase(),
+    is_agent_enabled(),
+  ]);
+  return {
+    gate_mode: gate_mode === "observe" ? "observe" : "enforce",
+    max_spend_per_purchase,
+    agent_enabled,
+  };
+}

@@ -5,7 +5,8 @@
  */
 import { randomBytes } from "node:crypto";
 import type { Db } from "../db";
-import type { Gate, GateDecision, Mode } from "../gate/gate";
+import type { Gate, GateDecision, GateFlags, Mode } from "../gate/gate";
+import { get_gate_flags } from "../flags";
 import type { Ledger } from "../ledger/ledger";
 import { getMandate } from "../mandate/store";
 import type { PayPalClient } from "../paypal/client";
@@ -45,7 +46,7 @@ export type PurchaseResult = {
 
 export type PurchaseFlow = {
   /** The agent's only way to spend: propose a product and quantity. The server prices it. */
-  propose(input: { mandate_id: string; product_id: string; quantity: number; mode: Mode }): Promise<PurchaseResult>;
+  propose(input: { mandate_id: string; product_id: string; quantity: number; mode?: Mode; flags?: Partial<GateFlags> }): Promise<PurchaseResult>;
   /** The user approved an escalated purchase. */
   approve(intentId: string): Promise<PurchaseResult>;
   /** Carries a purchase forward as far as it can go: authorize, re-check, then capture or void. */
@@ -214,11 +215,14 @@ export function createPurchaseFlow(deps: FlowDeps): PurchaseFlow {
   }
 
   return {
-    async propose({ mandate_id, product_id, quantity, mode }) {
+    async propose({ mandate_id, product_id, quantity, mode: inputMode, flags: inputFlags }) {
+      const flags = inputFlags ?? (await get_gate_flags());
+      const effectiveMode: Mode =
+        inputMode ?? (flags.gate_mode === "observe" ? "OBSERVE" : "ENFORCE");
       const intent_id = newIntentId();
       const product = deps.catalog.find((p) => p.id === product_id);
       if (!product) {
-        ledger.append({ type: "INTENT", mandate_id, intent_id, payload: { product_id, quantity, error: "UNKNOWN_PRODUCT" } });
+        ledger.append({ type: "INTENT", mandate_id, intent_id, payload: { product_id, quantity, error: "UNKNOWN_PRODUCT", flags } });
         return { intent_id, status: "REJECTED", reason: "UNKNOWN_PRODUCT" };
       }
       // The price comes from our catalogue, never from the agent.
@@ -236,10 +240,15 @@ export function createPurchaseFlow(deps: FlowDeps): PurchaseFlow {
           unit_price_cents: product.price_cents,
           shipping_cents: product.shipping_cents,
           total_cents,
-          mode,
+          mode: effectiveMode,
+          flags,
         },
       });
-      const decision = gate.decide({ intent_id, mandate_id, merchant: product.merchant, category: product.category, quantity, total_cents }, mode);
+      const decision = gate.decide(
+        { intent_id, mandate_id, merchant: product.merchant, category: product.category, quantity, total_cents },
+        effectiveMode,
+        flags,
+      );
       if (!decision.proceed && decision.decision === "BLOCK") {
         return { intent_id, status: "BLOCKED", decision, total_cents };
       }

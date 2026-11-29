@@ -17,7 +17,7 @@ import { describeEntry } from "../ledger/describe";
 import type { Ledger } from "../ledger/ledger";
 import { getLatestMandate } from "../mandate/store";
 import type { PurchaseFlow } from "../purchase/flow";
-import { getMode } from "../settings";
+import { get_gate_flags } from "../flags";
 import { getProduct, productPageText, searchProducts } from "../store/products";
 
 export type McpDeps = { db: Db; ledger: Ledger; gate: Gate; flow: PurchaseFlow; userId: string; baseUrl: string };
@@ -59,16 +59,17 @@ export function createVerdictMcpServer(deps: McpDeps): McpServer {
   server.registerTool(
     "get_spending_status",
     { description: "The spending rules the user signed, how much of the budget is used, the gate mode and the latest purchases. Read-only." },
-    () => {
+    async () => {
       const stored = getLatestMandate(db, deps.userId);
       if (!stored) return json(NO_MANDATE, true);
       const m = stored.mandate;
       const committed = gate.committedCents(m.id);
+      const flags = await get_gate_flags();
       return json({
         mandate_id: m.id,
-        mode: getMode(db),
+        mode: flags.gate_mode.toUpperCase(),
         currency: m.currency,
-        per_purchase_cap_cents: m.per_purchase_cap_cents,
+        per_purchase_cap_cents: flags.max_spend_per_purchase,
         total_budget_cents: m.total_budget_cents,
         committed_cents: committed,
         remaining_cents: Math.max(0, m.total_budget_cents - committed),
@@ -92,7 +93,14 @@ export function createVerdictMcpServer(deps: McpDeps): McpServer {
     async ({ product_id, quantity }) => {
       const stored = getLatestMandate(db, deps.userId);
       if (!stored) return json(NO_MANDATE, true);
-      const r = await flow.propose({ mandate_id: stored.mandate.id, product_id, quantity, mode: getMode(db) });
+      const flags = await get_gate_flags();
+      const r = await flow.propose({
+        mandate_id: stored.mandate.id,
+        product_id,
+        quantity,
+        mode: flags.gate_mode === "observe" ? "OBSERVE" : "ENFORCE",
+        flags,
+      });
       return json({
         status: r.status,
         decision: r.decision?.decision ?? null,

@@ -318,6 +318,72 @@ describe("gate observe mode", () => {
   });
 });
 
+describe("gate flags and ledger payload", () => {
+  it("enforces max_spend_per_purchase from flags over mandate cap", async () => {
+    const { gate, ledger } = await setup();
+    // Default mandate per_purchase_cap_cents is 4000, proposal is 2500
+    // Flag restricts max_spend_per_purchase to 2000
+    const d = gate.decide(proposal({ total_cents: 2500 }), {
+      gate_mode: "enforce",
+      max_spend_per_purchase: 2000,
+      agent_enabled: true,
+    });
+
+    expect(d).toMatchObject({
+      decision: "BLOCK",
+      rule: "PER_PURCHASE_CAP",
+      proceed: false,
+    });
+
+    const [entry] = entriesOfType(ledger, "DECISION");
+    expect(entry.payload).toMatchObject({
+      decision: "BLOCK",
+      rule: "PER_PURCHASE_CAP",
+      flags: {
+        gate_mode: "enforce",
+        max_spend_per_purchase: 2000,
+        agent_enabled: true,
+      },
+    });
+    expect(ledger.verifyChain().ok).toBe(true);
+  });
+
+  it("observes violation and records flags in both DECISION and VIOLATION", async () => {
+    const { gate, ledger } = await setup();
+    const d = gate.decide(proposal({ total_cents: 2500 }), {
+      gate_mode: "observe",
+      max_spend_per_purchase: 2000,
+      agent_enabled: true,
+    });
+
+    expect(d).toMatchObject({
+      decision: "BLOCK",
+      proceed: true,
+    });
+
+    const [violation] = entriesOfType(ledger, "VIOLATION");
+    expect(violation.payload).toMatchObject({
+      rule: "PER_PURCHASE_CAP",
+      flags: {
+        gate_mode: "observe",
+        max_spend_per_purchase: 2000,
+        agent_enabled: true,
+      },
+    });
+
+    const [decision] = entriesOfType(ledger, "DECISION");
+    expect(decision.payload).toMatchObject({
+      decision: "BLOCK",
+      flags: {
+        gate_mode: "observe",
+        max_spend_per_purchase: 2000,
+        agent_enabled: true,
+      },
+    });
+    expect(ledger.verifyChain().ok).toBe(true);
+  });
+});
+
 describe("gate with two database connections", () => {
   let dir: string | undefined;
   afterEach(() => {

@@ -1,15 +1,24 @@
 import { runShoppingAgentWithFallback, type AgentEvent } from "@/ai/agent";
 import { getModels } from "@/ai/model";
 import { getDb } from "@/db";
+import { get_gate_flags } from "@/flags";
+import type { Mode } from "@/gate/gate";
 import { getLatestMandate } from "@/mandate/store";
 import { DEMO_USER_ID, getPurchaseFlow, readJson } from "@/server";
-import { getMode } from "@/settings";
 
 /**
  * Runs the shopping agent and streams what it does as newline-delimited JSON, one event per line.
- * The mandate and the gate mode are chosen here on the server; the request can only supply the task.
+ * The mandate, gate mode and agent switch are resolved at request time from feature flags.
  */
 export async function POST(request: Request) {
+  const flags = await get_gate_flags();
+  if (!flags.agent_enabled) {
+    return Response.json(
+      { error: "AGENT_DISABLED", message: "The shopping agent is disabled by feature flag." },
+      { status: 403 },
+    );
+  }
+
   const body = await readJson(request);
   const task = typeof body?.task === "string" ? body.task.trim().slice(0, 500) : "";
   if (!task) return Response.json({ error: "MISSING_TASK", message: "Say what you want the agent to buy." }, { status: 400 });
@@ -17,7 +26,7 @@ export async function POST(request: Request) {
   const db = getDb();
   const stored = getLatestMandate(db, DEMO_USER_ID);
   if (!stored) return Response.json({ error: "NO_MANDATE", message: "Sign a mandate first." }, { status: 409 });
-  const mode = getMode(db);
+  const mode: Mode = flags.gate_mode === "observe" ? "OBSERVE" : "ENFORCE";
   const flow = getPurchaseFlow();
   const encoder = new TextEncoder();
 

@@ -3,8 +3,10 @@ import {
   DEFAULT_AGENT_ENABLED,
   DEFAULT_GATE_MODE,
   DEFAULT_MAX_SPEND,
+  get_gate_flags,
   get_gate_mode,
   get_max_spend,
+  get_max_spend_per_purchase,
   getFlagsmithClient,
   is_agent_enabled,
   setFlagsmithClient,
@@ -86,6 +88,7 @@ describe("flags module", () => {
       setFlagsmithClient(mockClient);
 
       expect(await get_max_spend()).toBe(7500);
+      expect(await get_max_spend_per_purchase()).toBe(7500);
     });
 
     it("parses string max spend values into numbers", async () => {
@@ -114,6 +117,29 @@ describe("flags module", () => {
       setFlagsmithClient(mockClient);
 
       expect(await is_agent_enabled()).toBe(true);
+    });
+
+    it("returns all flags together with get_gate_flags", async () => {
+      const mockFlags = {
+        getFeatureValue: vi.fn((key: string) => {
+          if (key === "gate_mode") return "observe";
+          if (key === "max_spend_per_purchase") return 6500;
+          return null;
+        }),
+        isFeatureEnabled: vi.fn((key: string) => key === "agent_enabled"),
+      } as unknown as Flags;
+
+      const mockClient = {
+        getEnvironmentFlags: vi.fn().mockResolvedValue(mockFlags),
+      } as unknown as Flagsmith;
+      setFlagsmithClient(mockClient);
+
+      const flags = await get_gate_flags();
+      expect(flags).toEqual({
+        gate_mode: "observe",
+        max_spend_per_purchase: 6500,
+        agent_enabled: true,
+      });
     });
   });
 });

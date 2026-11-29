@@ -35,6 +35,37 @@ async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
   return json as T;
 }
 
+const TOKEN_KEY = "verdict-approver-token";
+function storedToken(): string {
+  try {
+    return sessionStorage.getItem(TOKEN_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** Approve, reject or undo. If the server requires the approver token, ask the person once and retry. */
+async function decide<T>(id: string, action: string): Promise<T> {
+  const send = (token: string) =>
+    fetch(`/api/flags/changes/${id}`, { method: "POST", headers: { "Content-Type": "application/json", "x-verdict-approver": token }, body: JSON.stringify({ action }) });
+  let res = await send(storedToken());
+  if (res.status === 401) {
+    const token = window.prompt("This server requires the approver token to approve, reject or undo changes.") ?? "";
+    if (!token) throw new Error("No approver token given. Nothing was changed.");
+    res = await send(token);
+    if (res.ok) {
+      try {
+        sessionStorage.setItem(TOKEN_KEY, token);
+      } catch {
+        // Not remembered; the person is asked again next time.
+      }
+    }
+  }
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.message ?? `Request failed (${res.status}).`);
+  return json as T;
+}
+
 export default function FlagsPage() {
   const [data, setData] = useState<Data | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -100,7 +131,7 @@ export default function FlagsPage() {
     setBusy(id + action);
     setNotice(null);
     try {
-      const r = await getJson<{ message: string; change: FlagChange }>(`/api/flags/changes/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
+      const r = await decide<{ message: string; change: FlagChange }>(id, action);
       setNotice({ tone: r.change.status === "APPLIED" ? "ok" : r.change.status === "FAILED" ? "bad" : "warn", text: r.message });
       await load();
       void loadHistory();

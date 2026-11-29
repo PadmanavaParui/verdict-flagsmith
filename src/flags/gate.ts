@@ -46,6 +46,21 @@ const toChange = ({ before_json, enabled, ...r }: Row): FlagChange => ({ ...r, e
 
 export type FlagGate = ReturnType<typeof createFlagGate>;
 
+/** Like Promise.all over items, with at most `limit` running at once (Flagsmith rate-limits bursts of calls). */
+export async function mapLimited<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await fn(items[i]);
+      }
+    }),
+  );
+  return out;
+}
+
 export function createFlagGate(deps: { db: Db; ledger: Ledger; flagsmith: FlagsmithClient; policy: FlagPolicy; now?: () => Date }) {
   const { db, ledger, flagsmith, policy } = deps;
   const now = deps.now ?? (() => new Date());
@@ -186,7 +201,7 @@ export function createFlagGate(deps: { db: Db; ledger: Ledger; flagsmith: Flagsm
     const environments = await Promise.all(
       flagsmith.environments().map(async (name) => {
         const flags = await flagsmith.listFlags(name);
-        const withHistory = history ? await Promise.all(flags.map(async (f) => ({ ...f, last_change: await flagsmith.lastChange(name, f.feature).catch(() => null) }))) : flags;
+        const withHistory = history ? await mapLimited(flags, 3, async (f) => ({ ...f, last_change: await flagsmith.lastChange(name, f.feature).catch(() => null) })) : flags;
         return { name, rule: policy.environments[name] ?? "BLOCKED", flags: withHistory };
       }),
     );

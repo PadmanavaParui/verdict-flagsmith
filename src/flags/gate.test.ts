@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { openDb, type Db } from "../db";
 import { createLedger, type Ledger } from "../ledger/ledger";
 import { createFakeFlagsmith, createFlagsmithRestClient, parseEnvironments, type FlagsmithClient } from "./flagsmith";
-import { createFlagGate, FlagGateError } from "./gate";
+import { createFlagGate, FlagGateError, mapLimited } from "./gate";
 import { decideFlagChange, DEFAULT_FLAG_POLICY, loadFlagPolicy } from "./policy";
 
 const on = { enabled: true, value: null };
@@ -170,7 +170,38 @@ describe("flag gate", () => {
   });
 });
 
+describe("mapLimited", () => {
+  it("keeps order and never runs more than the limit at once", async () => {
+    let running = 0;
+    let peak = 0;
+    const out = await mapLimited([5, 1, 4, 2, 3], 2, async (n) => {
+      peak = Math.max(peak, ++running);
+      await new Promise((r) => setTimeout(r, n));
+      running--;
+      return n * 10;
+    });
+    expect(out).toEqual([50, 10, 40, 20, 30]);
+    expect(peak).toBe(2);
+  });
+});
+
 describe("Flagsmith REST client", () => {
+  it("retries a rate-limited read once, but never a write", async () => {
+    let gets = 0;
+    let posts = 0;
+    const fakeFetch = (async (url: string, init: RequestInit) => {
+      if (init.method === "POST") return (posts++, new Response("slow down", { status: 429 }));
+      if (url.endsWith("/environments/ENVKEY/")) return new Response(JSON.stringify({ id: 99, use_v2_feature_versioning: true }));
+      if (url.includes("/features/?")) return ++gets === 1 ? new Response("slow down", { status: 429 }) : new Response(JSON.stringify({ results: [{ id: 7, name: "x" }] }));
+      if (url.endsWith("/flags/")) return new Response(JSON.stringify([{ feature: { id: 7, name: "x" }, enabled: false, feature_state_value: null }]));
+      return new Response(JSON.stringify({ results: [] }));
+    }) as unknown as typeof fetch;
+    const client = createFlagsmithRestClient({ apiKey: "k", projectId: "12", environments: { development: "ENVKEY" }, fetch: fakeFetch });
+    await expect(client.setFlag("development", "x", { enabled: true })).rejects.toThrow(/429/);
+    expect(gets).toBe(2);
+    expect(posts).toBe(1);
+  });
+
   it("reads environment defaults and PATCHes the feature state with the Api-Key header", async () => {
     const calls: { method: string; url: string; auth: string | null; body?: string }[] = [];
     const fakeFetch = (async (url: string, init: RequestInit) => {

@@ -80,7 +80,9 @@ Every step is a ledger entry: `FLAG_PROPOSED` (with the flag's state before), `F
 3. `npm install`, then `npm run dev` and open http://localhost:3000/flags.
 4. `npm run flags:check` connects as an MCP client and runs one change of each kind: a development flip (applied), a production rollout (held for you on the Flags page) and a kill switch (blocked). Approve the held one and watch it change in the Flagsmith dashboard.
 
-**Limits of the flag gate, stated plainly.** There is no login: the Flags page and its approve, reject and undo endpoints trust whoever can reach the server, so in a real deployment they belong behind your SSO. Only environment defaults are changed (not segment or identity overrides). The policy is server configuration, not a signed document like the payment mandate.
+**Who can approve.** Set `VERDICT_APPROVER_TOKEN` and the approve, reject and undo endpoints require it (the Flags page asks once per browser session); an agent connected over MCP never sees it. Without it, as in the local demo, they are open.
+
+**Limits of the flag gate, stated plainly.** The approver token is one shared secret, not per-person login: the ledger records "web-app user", not a name, so a real deployment belongs behind your SSO. Only environment defaults are changed (not segment or identity overrides). The policy is server configuration, not a signed document like the payment mandate.
 
 **Demo video outline:** [docs/flagsmith-demo-script.md](docs/flagsmith-demo-script.md).
 

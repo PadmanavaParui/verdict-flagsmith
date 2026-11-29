@@ -72,13 +72,18 @@ export function createFlagsmithRestClient(opts: { apiKey: string; projectId: str
     return results<EdgeFlag>(JSON.parse(text));
   }
 
-  async function call(method: string, path: string, body?: unknown): Promise<unknown> {
+  async function call(method: string, path: string, body?: unknown, attempt = 1): Promise<unknown> {
     const res = await doFetch(`${base}${path}`, {
       method,
       headers: { Authorization: `Api-Key ${opts.apiKey}`, "Content-Type": "application/json", Accept: "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(10_000),
     });
+    // Rate limited: reads are retried once after a short wait. Writes are not, so a change is never sent twice.
+    if (res.status === 429 && method === "GET" && attempt === 1) {
+      await new Promise((r) => setTimeout(r, 1000));
+      return call(method, path, body, 2);
+    }
     const text = await res.text();
     if (!res.ok) throw new FlagsmithError(`Flagsmith ${method} ${path} answered ${res.status}: ${text.slice(0, 300)}`);
     return text ? JSON.parse(text) : null;

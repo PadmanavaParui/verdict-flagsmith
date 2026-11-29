@@ -2,8 +2,8 @@
 import { google } from "@ai-sdk/google";
 import type { LanguageModel } from "ai";
 
-const DEFAULT_MODEL = "gemini-flash-latest";
-const DEFAULT_FALLBACKS = "gemini-3-flash-preview,gemini-flash-lite-latest";
+const DEFAULT_MODEL = "gemini-3-flash-preview";
+const DEFAULT_FALLBACKS = "gemini-flash-lite-latest,gemini-flash-latest";
 
 /** Model names to try, in order: AI_MODEL first, then AI_MODEL_FALLBACKS. */
 export function modelNames(env: Record<string, string | undefined> = process.env): string[] {

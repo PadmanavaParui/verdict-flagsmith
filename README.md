@@ -15,7 +15,9 @@ Connect any MCP client (Claude Code, Cursor, your own agent) to Verdict instead 
 claude mcp add --transport http verdict http://localhost:3000/api/mcp
 ```
 
-Then ask it something like "turn on new_checkout in production". The agent gets three flag tools:
+Or skip the setup: the **Flags** page has an **Ask the agent** box with a built-in AI agent (Gemini) that has exactly the same flag tools. Type "turn on new_checkout everywhere" and watch it get applied in development and held for you in production.
+
+Ask your agent something like "turn on new_checkout in production". It gets three flag tools:
 
 | Tool | What it does |
 | --- | --- |
@@ -37,7 +39,11 @@ There is deliberately no tool to approve a change, edit the policy or create a f
 | `PROTECTED_FLAG` | every change to `pricing_*` waits for a person, in any environment | ESCALATE |
 | `RATE_LIMIT` | after 5 unattended changes in an hour, the rest wait | ESCALATE |
 
-An allowed change is applied to Flagsmith at once. An escalated one appears under **Waiting for you** on the **Flags** page, with the agent's reason and the before and after state; a person approves it (Verdict re-reads the flag, then applies it) or rejects it. If Flagsmith refuses the write, the change is recorded as FAILED, never as done.
+Environments the policy names but Verdict is not connected to (such as `staging` in the demo) are blocked with a clear reason and are not offered to agents.
+
+An allowed change is applied to Flagsmith at once. An escalated one appears under **Waiting for you** on the **Flags** page, with the agent's reason and the before and after state; a person approves it (Verdict re-reads the flag, then applies it) or rejects it. If Flagsmith refuses the write, the change is recorded as FAILED, never as done. Any applied change has an **Undo** button: a person puts the flag back to its recorded earlier state, as a new change of its own in the ledger.
+
+The reason and who allowed it are also written into **Flagsmith's own version history** (the description of each published feature version), so the answer to "why is this on?" is in Flagsmith too, not only in Verdict.
 
 Every step is a ledger entry: `FLAG_PROPOSED` (with the flag's state before), `FLAG_DECISION`, `FLAG_APPROVED` or `FLAG_REJECTED`, then `FLAG_APPLIED` or `FLAG_FAILED`. The **Ledger** page and the `verify_ledger` tool re-check the whole hash chain, so "who turned this on in production, and who allowed it" always has an answer.
 
@@ -60,7 +66,9 @@ Every step is a ledger entry: `FLAG_PROPOSED` (with the flag's state before), `F
 3. `npm install`, then `npm run dev` and open http://localhost:3000/flags.
 4. `npm run flags:check` connects as an MCP client and runs one change of each kind: a development flip (applied), a production rollout (held for you on the Flags page) and a kill switch (blocked). Approve the held one and watch it change in the Flagsmith dashboard.
 
-The flag gate is covered by unit tests in [src/flags/gate.test.ts](src/flags/gate.test.ts) and [src/mcp/server.test.ts](src/mcp/server.test.ts): every rule, approve and reject, Flagsmith refusing a write, and the exact REST calls.
+**Demo video outline:** [docs/flagsmith-demo-script.md](docs/flagsmith-demo-script.md).
+
+The flag gate is covered by unit tests in [src/flags/gate.test.ts](src/flags/gate.test.ts), [src/mcp/server.test.ts](src/mcp/server.test.ts) and [src/ai/flag-agent.test.ts](src/ai/flag-agent.test.ts): every rule, approve, reject and undo, Flagsmith refusing a write, and the exact REST calls for both kinds of environment. It was also run end to end against Flagsmith Cloud.
 
 **Tools statement.** The code was written with Claude Code.
 

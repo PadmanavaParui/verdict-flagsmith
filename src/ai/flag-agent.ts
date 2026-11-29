@@ -67,7 +67,7 @@ export async function runFlagAgent(input: { gate: FlagGate; models: LanguageMode
         tools: createFlagAgentTools(input.gate, steps),
         stopWhen: isStepCount(10),
         maxRetries: 0,
-        abortSignal: AbortSignal.timeout(90_000),
+        abortSignal: AbortSignal.timeout(30_000), // per model: a stuck model fails over quickly
       });
       return result.text || "The agent stopped without a final message.";
     },

@@ -12,7 +12,7 @@ services:
       - key: DATABASE_PATH
         value: ./data/audit.db
       - key: AI_MODEL
-        value: gemini-flash-latest
+        value: gemini-3-flash-preview
       - key: PAYPAL_CLIENT_ID
         sync: false
       - key: PAYPAL_CLIENT_SECRET

@@ -180,21 +180,21 @@ export function createFlagAdvisor(deps: AdvisorDeps) {
       const adminClient = deps.adminClient ?? getFlagsmithAdminClient();
       const resolvedAt = now().toISOString();
 
-      // Ledger Entry 2: FLAG_APPROVAL
-      deps.ledger.append({
-        type: "FLAG_APPROVAL",
-        payload: {
-          proposal_id: proposalId,
-          decision: "APPROVE",
-          approved_by: "human",
-          changes: validation.validatedChanges,
-        },
-      });
-
       // Plain code applies the change using Flagsmith Admin API
       try {
         const appliedResult = await adminClient.applyChanges(validation.validatedChanges);
         const appliedAt = now().toISOString();
+
+        // Ledger Entry 2: FLAG_APPROVAL
+        deps.ledger.append({
+          type: "FLAG_APPROVAL",
+          payload: {
+            proposal_id: proposalId,
+            decision: "APPROVE",
+            approved_by: "human",
+            changes: validation.validatedChanges,
+          },
+        });
 
         // Ledger Entry 3: FLAG_APPLIED
         deps.ledger.append({

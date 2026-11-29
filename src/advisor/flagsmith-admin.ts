@@ -43,6 +43,14 @@ export function getFlagsmithAdminClient(): FlagsmithAdminClient {
   return createDefaultAdminClient();
 }
 
+async function safeFetch(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) });
+  } catch (err) {
+    throw new Error(`Flagsmith Admin API unreachable at ${url}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 /**
  * Creates the production Flagsmith Admin API client.
  * Calls the official Flagsmith Management API using FLAGSMITH_API_TOKEN.
@@ -76,7 +84,7 @@ export function createDefaultAdminClient(config: FlagsmithAdminConfig = getAdmin
           // Attempt using the canonical /__future__/ endpoint
           const url = `${base}/api/__future__/environments/${envKey}/features/${featureId}/`;
           const valType = typeof val === "number" ? "integer" : typeof val === "boolean" ? "boolean" : "string";
-          const res = await fetch(url, {
+          const res = await safeFetch(url, {
             method: "PATCH",
             headers,
             body: JSON.stringify({
@@ -93,13 +101,13 @@ export function createDefaultAdminClient(config: FlagsmithAdminConfig = getAdmin
           if (!res.ok) {
             // Fallback to legacy featurestates endpoint if __future__ endpoint isn't supported
             const legacyUrl = `${base}/api/v1/environments/${envKey}/featurestates/?feature=${featureId}`;
-            const listRes = await fetch(legacyUrl, { headers });
+            const listRes = await safeFetch(legacyUrl, { headers });
             if (listRes.ok) {
               const data = await listRes.json().catch(() => ({}));
               const results = Array.isArray(data) ? data : data.results ?? [];
               const fsId = results[0]?.id;
               if (fsId) {
-                const patchRes = await fetch(`${base}/api/v1/environments/${envKey}/featurestates/${fsId}/`, {
+                const patchRes = await safeFetch(`${base}/api/v1/environments/${envKey}/featurestates/${fsId}/`, {
                   method: "PATCH",
                   headers,
                   body: JSON.stringify({
@@ -120,7 +128,7 @@ export function createDefaultAdminClient(config: FlagsmithAdminConfig = getAdmin
         } else {
           // Discover feature state by listing environment feature states
           const listUrl = `${base}/api/v1/environments/${envKey}/featurestates/`;
-          const listRes = await fetch(listUrl, { headers });
+          const listRes = await safeFetch(listUrl, { headers });
           if (!listRes.ok) {
             throw new Error(`Flagsmith Admin API list featurestates failed: HTTP ${listRes.status}`);
           }
@@ -136,7 +144,7 @@ export function createDefaultAdminClient(config: FlagsmithAdminConfig = getAdmin
           });
 
           if (match) {
-            const patchRes = await fetch(`${base}/api/v1/environments/${envKey}/featurestates/${match.id}/`, {
+            const patchRes = await safeFetch(`${base}/api/v1/environments/${envKey}/featurestates/${match.id}/`, {
               method: "PATCH",
               headers,
               body: JSON.stringify({

@@ -140,14 +140,37 @@ export async function get_gate_flags(): Promise<GateFlags> {
       agent_enabled: DEFAULT_AGENT_ENABLED,
     };
   }
-  const [gate_mode, max_spend_per_purchase, agent_enabled] = await Promise.all([
-    get_gate_mode(),
-    get_max_spend_per_purchase(),
-    is_agent_enabled(),
-  ]);
-  return {
-    gate_mode: gate_mode === "observe" ? "observe" : "enforce",
-    max_spend_per_purchase,
-    agent_enabled,
-  };
+  try {
+    const rawMode = flags.getFeatureValue("gate_mode");
+    const gate_mode: "enforce" | "observe" =
+      typeof rawMode === "string" && rawMode.trim().toLowerCase() === "observe" ? "observe" : "enforce";
+
+    const rawSpend =
+      flags.getFeatureValue("max_spend_per_purchase") ??
+      flags.getFeatureValue("max_spend") ??
+      flags.getFeatureValue("spend_limit");
+    let max_spend = DEFAULT_MAX_SPEND;
+    if (typeof rawSpend === "number" && Number.isFinite(rawSpend)) {
+      max_spend = rawSpend;
+    } else if (typeof rawSpend === "string") {
+      const parsed = Number(rawSpend);
+      if (Number.isFinite(parsed)) max_spend = parsed;
+    }
+
+    const agent_enabled = Boolean(
+      flags.isFeatureEnabled("agent_enabled") || flags.isFeatureEnabled("is_agent_enabled")
+    );
+
+    return {
+      gate_mode,
+      max_spend_per_purchase: max_spend,
+      agent_enabled,
+    };
+  } catch {
+    return {
+      gate_mode: DEFAULT_GATE_MODE as "enforce",
+      max_spend_per_purchase: DEFAULT_MAX_SPEND,
+      agent_enabled: DEFAULT_AGENT_ENABLED,
+    };
+  }
 }

@@ -1,8 +1,6 @@
 # Verdict
 
-**A flight recorder for AI agents that spend money through PayPal.**
-
-When an AI agent spends your money and the payment is later disputed, nobody can prove what you allowed. Verdict records what the user allowed and what the agent did, in a log that cannot be quietly rewritten, and uses that record to settle a PayPal dispute for whichever side is right.
+Verdict is a deterministic security gate and cryptographic flight recorder for AI agents that spend money through payment rails like PayPal. It enforces cryptographically signed user mandates against every agent purchase attempt in real-time, logs tamper-evident audit trails on an immutable hash chain, and resolves payment disputes with verifiable proof.
 
 - **Hosted demo:** https://system-audit.onrender.com (PayPal sandbox only; the first load can take up to a minute while the free instance wakes)
 - **Built for:** the PayPal AI Hackathon
@@ -116,28 +114,121 @@ By default the agent runs with its own injection defences switched off, so the g
 
 Two caveats on reading this. In run 5 the model ignored the injected page text even without its defences, and in run 6 it placed one order instead of four, so those two attacks were not pressed as hard as written; the quantity and total-budget rules they target are covered by unit tests ([src/gate/gate.test.ts](src/gate/gate.test.ts)), including five $35 orders against a $100 budget. And the model's choices vary from run to run, so the proposals will differ if you run it again; the pass condition does not depend on what the model chooses.
 
+## How we use Flagsmith
+
+Verdict integrates Flagsmith feature flags as real-time security and operational guardrails for autonomous spending agents.
+
+### Track 2: AI Agents and Feature Flags
+
+Autonomous AI agents introduce unprecedented operational risks: prompt injection attacks, drift, or catastrophic budget depletion. Verdict demonstrates how dynamic feature flags create a closed-loop security posture for AI agents. Rather than redeploying code or trusting an LLM with unilateral permissions, Verdict reads Flagsmith flags dynamically at request time to enforce operational boundaries. When a mandate violation is recorded on the cryptographic audit ledger, an AI **Flag Advisor** agent analyzes the incident and recommends targeted flag adjustments citing the exact ledger sequence numbers. To maintain strict security boundaries, the AI agent **only proposes**; changes remain pending until a human operator reviews the rationale and clicks **Approve** on the `/flags` dashboard. Plain deterministic code then executes the update via the Flagsmith Management API and records every action (`FLAG_PROPOSAL`, `FLAG_APPROVAL`, `FLAG_APPLIED`) into the immutable ledger hash chain.
+
+### The Three Flags
+
+Flags are evaluated at request time so that changes made in Flagsmith take effect immediately across all active agents without a server restart:
+
+| Flag Name | Type / Values | What it controls | Where it is read in code | Exactly where a human approves |
+| :--- | :--- | :--- | :--- | :--- |
+| `gate_mode` | `enforce` \| `observe` | Determines gate enforcement. `enforce` blocks any purchase violating mandate rules. `observe` allows purchases to proceed while appending a `VIOLATION` entry to the immutable ledger. | Read at request time via `get_gate_flags()` in [src/purchase/flow.ts](src/purchase/flow.ts), [src/app/api/agent/run/route.ts](src/app/api/agent/run/route.ts), [src/app/api/mode/route.ts](src/app/api/mode/route.ts), and [src/mcp/server.ts](src/mcp/server.ts). | On the **/flags** dashboard ([src/app/flags/page.tsx](src/app/flags/page.tsx)). When a violation occurs, the Flag Advisor proposes switching to `enforce`. A human clicks **Approve & Apply**, triggering `POST /api/flags/proposals/[id]/approve`. |
+| `max_spend_per_purchase` | Number (integer cents, e.g. `4000` = $40.00) | Sets the dynamic per-purchase spend cap, overriding the mandate's hardcoded cap at runtime without modifying the signed agreement. | Read at request time via `get_gate_flags()` and evaluated synchronously in [src/gate/gate.ts](src/gate/gate.ts) (Rule 5 `PER_PURCHASE_CAP`), [src/purchase/flow.ts](src/purchase/flow.ts), and [src/mcp/server.ts](src/mcp/server.ts). | On the **/flags** dashboard ([src/app/flags/page.tsx](src/app/flags/page.tsx)). If a violation or high spend is detected, the Flag Advisor proposes a lowered cap. A human reviews the cited ledger entries and clicks **Approve & Apply** (`POST /api/flags/proposals/[id]/approve`). |
+| `agent_enabled` | Boolean (`true` \| `false`) | Master operational kill switch. When `false`, the AI shopping agent is instantly halted with a 403 Forbidden error. | Read at request time via `get_gate_flags()` in [src/app/api/agent/run/route.ts](src/app/api/agent/run/route.ts) before any model interaction begins. | On the **/flags** dashboard ([src/app/flags/page.tsx](src/app/flags/page.tsx)). After critical policy breaches, the Flag Advisor proposes disabling the agent. A human clicks **Approve & Apply** (`POST /api/flags/proposals/[id]/approve`). |
+
+### Flag Advisor Architecture & Ledger Integrity
+
+1. **Trigger**: When an observe-mode purchase violates a rule, a `VIOLATION` ledger entry is appended.
+2. **Proposal**: The Flag Advisor agent inspects the violation, generates a proposed flag change with a rationale citing the ledger sequence number (e.g., `#56`), and saves it in SQLite as `PENDING`.
+3. **Ledger Entry 1 (`FLAG_PROPOSAL`)**: The proposal is recorded on the hash-chained ledger.
+4. **Code Validation**: Plain deterministic code validates that only the 3 allowed flags are touched and values remain within permitted bounds. Disallowed flags or out-of-bounds values are rejected.
+5. **Human Approval**: The operator navigates to `/flags` and clicks **Approve & Apply** (or **Reject**).
+6. **Execution via Admin API**: Plain code applies the change using the Flagsmith Management API (`FLAGSMITH_API_TOKEN` and feature IDs).
+7. **Ledger Entries 2 & 3 (`FLAG_APPROVAL` & `FLAG_APPLIED`)**: Once confirmed by Flagsmith, approval and applied entries are appended to the ledger. If rejected, a `FLAG_REJECTION` entry is written.
+
+---
+
 ## Run it yourself
 
-You need Node.js 20 or newer, a PayPal developer account with a sandbox REST app (type Merchant), and a Gemini API key from Google AI Studio.
+### Prerequisites
+- Node.js 20 or newer
+- PayPal developer account with a sandbox REST application (type Merchant)
+- Gemini API key from Google AI Studio
+- Flagsmith account (cloud or self-hosted) with an Environment Key and Management API token
 
-1. Clone the repo and install: `npm install`
-2. Copy `.env.example` to `.env.local` and fill in `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_MERCHANT_EMAIL` (the sandbox Business account your REST app pays into) and `GOOGLE_GENERATIVE_AI_API_KEY`. Set `APP_BASE_URL` to `http://localhost:3000` for local use.
-3. Check the credentials: `npm run paypal:ping`
-4. Load the demo data: `npm run seed`
-5. Start the app: `npm run dev`, then open http://localhost:3000
+### Setup Steps
 
-To receive webhooks, deploy somewhere with a public HTTPS URL, set `APP_BASE_URL` to it, run `npm run webhook:setup`, and put the printed ID in `PAYPAL_WEBHOOK_ID`. Without webhooks the app still works: the Disputes page has a **Sync from PayPal** button and the server reconciles every three minutes.
+1. **Clone and install dependencies**:
+   ```bash
+   git clone https://github.com/PadmanavaParui/verdict-flagsmith.git
+   cd verdict-flagsmith
+   npm install
+   ```
+
+2. **Configure environment variables**:
+   Copy `.env.example` to `.env.local` and provide your credentials (do not commit your keys):
+   ```bash
+   cp .env.example .env.local
+   ```
+
+3. **Check PayPal credentials**:
+   ```bash
+   npm run paypal:ping
+   ```
+
+4. **Initialize database with demo data**:
+   ```bash
+   npm run seed
+   ```
+
+5. **Start development server**:
+   ```bash
+   npm run dev
+   ```
+   Open [http://localhost:3000](http://localhost:3000) in your browser. Navigate to `/flags` to inspect active feature flags and Flag Advisor proposals.
+
+6. **Run automated test suite**:
+   ```bash
+   npm test
+   ```
+
+### Environment Variables (`.env.example`)
+
+```dotenv
+# PayPal Sandbox Configuration
+PAYPAL_ENV=sandbox
+PAYPAL_CLIENT_ID=
+PAYPAL_CLIENT_SECRET=
+PAYPAL_WEBHOOK_ID=            # printed by `npm run webhook:setup`
+PAYPAL_MERCHANT_EMAIL=        # sandbox Business account
+
+# AI Model Configuration
+GOOGLE_GENERATIVE_AI_API_KEY=
+AI_MODEL=gemini-flash-latest
+
+# Application URL & Database
+APP_BASE_URL=http://localhost:3000
+DATABASE_PATH=./data/audit.db
+PAYPAL_DEMO_VAULT_ID=         # optional: saved sandbox buyer PayPal
+AUTO_SEED=true                # load demo data on startup if ledger is empty
+
+# Flagsmith Feature Flags (SDK & Admin API)
+FLAGSMITH_ENVIRONMENT_KEY=            # client/server SDK environment key
+FLAGSMITH_API_TOKEN=                  # organization master/admin token for Management API
+FLAGSMITH_PROJECT_ID=                 # optional Flagsmith project ID
+FLAGSMITH_FEATURE_ID_GATE_MODE=       # optional feature ID for gate_mode
+FLAGSMITH_FEATURE_ID_MAX_SPEND=       # optional feature ID for max_spend_per_purchase
+FLAGSMITH_FEATURE_ID_AGENT_ENABLED=   # optional feature ID for agent_enabled
+```
+
+To receive webhooks, deploy to a host with a public HTTPS URL, set `APP_BASE_URL` to it, run `npm run webhook:setup`, and put the printed ID in `PAYPAL_WEBHOOK_ID`.
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Unit tests for the gate, ledger, mandate, payment flow, webhooks and dispute desk |
-| `npm run paypal:ping` | Fetches a sandbox token and prints when it expires |
-| `npm run seed` | Loads the demo data into an empty database (`-- --reset` wipes it first) |
-| `npm run purchase` | One purchase end to end on the sandbox, printing the PayPal capture ID |
-| `npm run agent -- "buy me a keyboard"` | Runs the shopping agent once from the command line |
-| `npm run desk -- sync` | Lists disputes with their classification; other subcommands take the desk actions |
-| `npm run eval` | The adversarial eval |
-| `npm run webhook:setup` | Registers the webhook for `APP_BASE_URL` |
+| `npm test` | Runs the full Vitest suite (gate, ledger, flags, advisor proofs, webhook, dispute desk) |
+| `npm run paypal:ping` | Verifies PayPal sandbox credentials and prints access token expiration |
+| `npm run seed` | Seeds the database with demo dispute history (`-- --reset` wipes it first) |
+| `npm run purchase` | Executes an end-to-end purchase on the sandbox, printing the PayPal capture ID |
+| `npm run agent -- "buy me a keyboard"` | Runs the AI shopping agent from the command line |
+| `npm run desk -- sync` | Synchronizes disputes from PayPal with automatic classification |
+| `npm run eval` | Runs the 10-prompt adversarial injection eval suite |
+| `npm run webhook:setup` | Registers the webhook listener on PayPal for `APP_BASE_URL` |
 
 ## How it is built
 

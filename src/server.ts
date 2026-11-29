@@ -1,4 +1,4 @@
-/** Server-side singletons and helpers shared by route handlers. */
+import { createFlagAdvisor } from "./advisor/advisor";
 import { getModels } from "./ai/model";
 import { getPayPalReadTools } from "./ai/paypal-toolkit";
 import { getDb } from "./db";
@@ -16,6 +16,15 @@ export const DEMO_USER_ID = "demo-user";
 
 export function getLedger(): Ledger {
   return createLedger(getDb());
+}
+
+export function getFlagAdvisor() {
+  const models = getModels();
+  return createFlagAdvisor({
+    db: getDb(),
+    ledger: getLedger(),
+    model: models[0],
+  });
 }
 
 export function getGate(): Gate {

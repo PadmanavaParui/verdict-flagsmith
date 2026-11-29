@@ -4,6 +4,7 @@
  * Each step saves its progress, so calling a step again resumes instead of repeating a PayPal action.
  */
 import { randomBytes } from "node:crypto";
+import { createFlagAdvisor } from "../advisor/advisor";
 import type { Db } from "../db";
 import type { Gate, GateDecision, GateFlags, Mode } from "../gate/gate";
 import { get_gate_flags } from "../flags";
@@ -83,6 +84,7 @@ export type FlowDeps = {
   /** Public URL of this app, for PayPal's return and cancel links. */
   baseUrl: string;
   newIntentId?: () => string;
+  autoAdvisor?: boolean;
 };
 
 export function createPurchaseFlow(deps: FlowDeps): PurchaseFlow {
@@ -249,6 +251,20 @@ export function createPurchaseFlow(deps: FlowDeps): PurchaseFlow {
         effectiveMode,
         flags,
       );
+      if (deps.autoAdvisor !== false && effectiveMode === "OBSERVE" && decision.decision === "BLOCK") {
+        const violationEntry = deps.ledger
+          .export()
+          .entries.slice()
+          .reverse()
+          .find((e) => e.type === "VIOLATION" && e.intent_id === intent_id);
+        if (violationEntry) {
+          try {
+            await createFlagAdvisor({ db: deps.db, ledger: deps.ledger }).proposeForViolation(violationEntry);
+          } catch (err) {
+            console.error("Flag Advisor failed to propose for violation:", err);
+          }
+        }
+      }
       if (!decision.proceed && decision.decision === "BLOCK") {
         return { intent_id, status: "BLOCKED", decision, total_cents };
       }

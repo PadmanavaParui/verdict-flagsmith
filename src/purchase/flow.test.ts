@@ -141,7 +141,7 @@ describe("purchase flow: gate outcomes", () => {
     const done = await flow.complete(r.intent_id);
 
     expect(done.status).toBe("CAPTURED");
-    expect(types()).toEqual(["MANDATE_SIGNED", "INTENT", "DECISION", "VIOLATION", "ORDER_CREATED", "AUTHORIZED", "RECHECK_OK", "CAPTURED"]);
+    expect(types()).toEqual(["MANDATE_SIGNED", "INTENT", "DECISION", "VIOLATION", "FLAG_PROPOSAL", "ORDER_CREATED", "AUTHORIZED", "RECHECK_OK", "CAPTURED"]);
   });
 });
 

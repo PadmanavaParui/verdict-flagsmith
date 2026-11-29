@@ -26,6 +26,10 @@ export function describeEntry(e: LedgerEntry): string {
     CLAIM_ACCEPTED: `claim accepted for ${p.dispute_id}`,
     DISPUTE_RESOLVED: `dispute ${p.dispute_id} resolved, ${p.outcome}`,
     WEBHOOK: `PayPal event ${p.event_type}`,
+    FLAG_PROPOSAL: `flag advisor proposed ${JSON.stringify(p.changes ?? {})}: ${p.reason ?? ""}`,
+    FLAG_APPROVAL: `human approved flag change for proposal ${p.proposal_id ?? ""}`,
+    FLAG_REJECTION: `human rejected flag change for proposal ${p.proposal_id ?? ""}`,
+    FLAG_APPLIED: `applied flag change to Flagsmith: ${JSON.stringify(p.applied_changes ?? {})}`,
   };
   return `#${e.seq} ${e.ts} ${e.type}: ${detail[e.type] ?? ""}`;
 }

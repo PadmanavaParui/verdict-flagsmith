@@ -12,6 +12,7 @@ type Notice = { tone: "ok" | "bad" | "warn"; text: string } | null;
 const FAMILY: Record<string, { label: string; chip: string; dot: string }> = {
   mandate: { label: "Mandate", chip: "text-foreground", dot: "bg-foreground" },
   gate: { label: "Gate", chip: "text-secondary", dot: "bg-muted" },
+  flags: { label: "Flags", chip: "text-accent", dot: "bg-accent" },
   paypal: { label: "PayPal", chip: "text-secondary", dot: "bg-muted" },
   dispute: { label: "Dispute", chip: "text-warn", dot: "bg-warn" },
   alarm: { label: "Alarm", chip: "text-bad", dot: "bg-bad" },
@@ -21,6 +22,7 @@ function familyOf(type: string): keyof typeof FAMILY {
   if (type === "MANDATE_SIGNED") return "mandate";
   if (["VIOLATION", "UNMATCHED_CAPTURE", "RECHECK_FAILED"].includes(type)) return "alarm";
   if (["INTENT", "DECISION", "APPROVAL"].includes(type)) return "gate";
+  if (type.startsWith("FLAG_")) return "flags";
   if (type.startsWith("DISPUTE_") || type === "EVIDENCE_SUBMITTED" || type === "CLAIM_ACCEPTED") return "dispute";
   return "paypal";
 }

@@ -28,6 +28,10 @@ export const ENTRY_TYPES = [
   "EVIDENCE_SUBMITTED",
   "CLAIM_ACCEPTED",
   "DISPUTE_RESOLVED",
+  "FLAG_PROPOSAL",
+  "FLAG_APPROVAL",
+  "FLAG_REJECTION",
+  "FLAG_APPLIED",
 ] as const;
 
 export type EntryType = (typeof ENTRY_TYPES)[number];

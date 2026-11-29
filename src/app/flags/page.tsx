@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, X } from "lucide-react";
+import { Bot, Check, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Orb, OrbPanel } from "@/components/Orb";
 import type { FlagState } from "@/flags/flagsmith";
@@ -10,6 +10,9 @@ import type { FlagPolicy } from "@/flags/policy";
 type Env = { name: string; rule: string; flags: FlagState[]; error: string | null };
 type Data = { source: "flagsmith" | "fake"; policy: FlagPolicy; environments: Env[]; changes: FlagChange[] };
 type Notice = { tone: "ok" | "bad" | "warn"; text: string } | null;
+type AgentRun = { text: string; steps: { tool: string; input: Record<string, unknown>; output: Record<string, unknown> }[] };
+
+const EXAMPLES = ["Turn on new_checkout everywhere", "Switch dark_mode off in development", "Turn on the payments kill switch in production"];
 
 const STATUS_BADGE: Record<FlagChange["status"], string> = {
   APPLIED: "badge-ok",
@@ -17,6 +20,7 @@ const STATUS_BADGE: Record<FlagChange["status"], string> = {
   BLOCKED: "badge-bad",
   FAILED: "badge-bad",
   REJECTED: "badge",
+  REVERTED: "badge",
 };
 const RULE_TEXT: Record<string, string> = { AUTO: "agents may change", APPROVAL: "a person approves every change", BLOCKED: "agents blocked" };
 
@@ -35,6 +39,24 @@ export default function FlagsPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
+  const [task, setTask] = useState(EXAMPLES[0]);
+  const [agentBusy, setAgentBusy] = useState(false);
+  const [agentRun, setAgentRun] = useState<AgentRun | null>(null);
+  const [agentError, setAgentError] = useState<string | null>(null);
+
+  async function runAgent() {
+    setAgentBusy(true);
+    setAgentRun(null);
+    setAgentError(null);
+    try {
+      setAgentRun(await getJson<AgentRun>("/api/flags/agent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ task }) }));
+      await load();
+    } catch (err) {
+      setAgentError(err instanceof Error ? err.message : "The agent run failed.");
+    } finally {
+      setAgentBusy(false);
+    }
+  }
 
   const load = useCallback(async () => {
     try {
@@ -55,7 +77,7 @@ export default function FlagsPage() {
     };
   }, [load]);
 
-  async function act(id: string, action: "approve" | "reject") {
+  async function act(id: string, action: "approve" | "reject" | "revert") {
     setBusy(id + action);
     setNotice(null);
     try {
@@ -97,6 +119,60 @@ export default function FlagsPage() {
           {data.source === "fake" && (
             <p className="notice notice-warn mt-6">No FLAGSMITH_API_KEY is set, so this page is using an in-memory stand-in for Flagsmith.</p>
           )}
+
+          <section className="card mt-8" aria-label="Ask the agent">
+            <div className="flex items-center gap-2">
+              <Bot aria-hidden="true" size={18} strokeWidth={1.5} />
+              <h2 className="text-base font-semibold">Ask the agent</h2>
+            </div>
+            <p className="mt-1 text-sm text-secondary">
+              A built-in AI agent with the same two flag tools an MCP client gets: read flags, propose a change. Or connect your own agent to{" "}
+              <code className="font-mono">/api/mcp</code>.
+            </p>
+            <form
+              className="mt-3 flex flex-wrap gap-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!agentBusy && task.trim()) void runAgent();
+              }}
+            >
+              <input aria-label="Task for the agent" className="field min-w-0 flex-1" value={task} maxLength={500} onChange={(e) => setTask(e.target.value)} />
+              <button type="submit" className="btn btn-primary" disabled={agentBusy || !task.trim()}>
+                {agentBusy && <Orb state="solving" onDark />}
+                {agentBusy ? "Working…" : "Run"}
+              </button>
+            </form>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {EXAMPLES.map((ex) => (
+                <button key={ex} type="button" className="btn btn-sm" disabled={agentBusy} onClick={() => setTask(ex)}>
+                  {ex}
+                </button>
+              ))}
+            </div>
+            {agentError && <p role="alert" className="notice notice-bad mt-3">{agentError}</p>}
+            {agentRun && (
+              <div className="rise mt-4 space-y-2" data-testid="agent-run">
+                <ol className="space-y-1 font-mono text-xs text-secondary">
+                  {agentRun.steps.map((st, i) => (
+                    <li key={i}>
+                      {st.tool === "list_flags" ? (
+                        <>read flags in {String(st.input.environment)}</>
+                      ) : (
+                        <>
+                          proposed {String(st.input.feature)} {st.input.enabled ? "on" : "off"} in {String(st.input.environment)} →{" "}
+                          <span className={`badge ${st.output.decision === "ALLOW" ? "badge-ok" : st.output.decision === "ESCALATE" ? "badge-warn" : "badge-bad"}`}>
+                            {String(st.output.decision)}
+                            {st.output.rule ? ` · ${String(st.output.rule)}` : ""}
+                          </span>
+                        </>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+                <p className="text-sm">{agentRun.text}</p>
+              </div>
+            )}
+          </section>
 
           <section className="mt-8" aria-label="Waiting for you">
             <h2 className="text-base font-semibold">Waiting for you {waiting.length > 0 && <span className="badge badge-warn ml-2">{waiting.length}</span>}</h2>
@@ -207,7 +283,15 @@ export default function FlagsPage() {
                       </p>
                       {c.error && <p className="mt-1 text-xs text-bad">{c.error}</p>}
                     </div>
-                    <span className={`badge ${STATUS_BADGE[c.status]}`}>{c.status.replace("_", " ").toLowerCase()}</span>
+                    <div className="flex items-center gap-2">
+                      {c.status === "APPLIED" && c.before && (
+                        <button type="button" className="btn btn-sm" disabled={busy !== null} onClick={() => act(c.id, "revert")} title="Put the flag back as it was before this change">
+                          {busy === c.id + "revert" ? <Orb state="working" /> : <Undo2 aria-hidden="true" size={14} strokeWidth={1.5} />}
+                          Undo
+                        </button>
+                      )}
+                      <span className={`badge ${STATUS_BADGE[c.status]}`}>{c.status.replace("_", " ").toLowerCase()}</span>
+                    </div>
                   </li>
                 ))}
               </ol>

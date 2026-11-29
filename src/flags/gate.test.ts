@@ -67,6 +67,13 @@ describe("flag gate", () => {
     expect(ledger.verifyChain().ok).toBe(true);
   });
 
+  it("blocks an environment the policy allows but Flagsmith is not connected for, and says so", async () => {
+    const r = await gate.propose({ environment: "staging", feature: "new_checkout", enabled: true, reason: "x", source: "mcp" });
+    expect(r.change).toMatchObject({ status: "BLOCKED", rule: "ENVIRONMENT" });
+    expect(r.message).toMatch(/not connected/);
+    expect(Object.keys(gate.effectivePolicy().environments)).toEqual(["development", "production"]);
+  });
+
   it("never touches Flagsmith for a blocked change", async () => {
     const r = await gate.propose({ environment: "production", feature: "kill_switch_payments", enabled: true, reason: "agent says so", source: "mcp" });
     expect(r.change.status).toBe("BLOCKED");
@@ -97,6 +104,31 @@ describe("flag gate", () => {
     gate = createFlagGate({ db, ledger, flagsmith, policy });
     expect((await gate.propose({ environment: "development", feature: "dark_mode", enabled: false, reason: "1", source: "mcp" })).change.status).toBe("APPLIED");
     expect((await gate.propose({ environment: "development", feature: "new_checkout", enabled: false, reason: "2", source: "mcp" })).change).toMatchObject({ status: "AWAITING_APPROVAL", rule: "RATE_LIMIT" });
+  });
+
+  it("tells Flagsmith why: the reason and the approver go into the change's description", async () => {
+    const seen: (string | undefined)[] = [];
+    const spy: FlagsmithClient = { ...flagsmith, setFlag: (env, f, c) => (seen.push(c.description), flagsmith.setFlag(env, f, c)) };
+    gate = createFlagGate({ db, ledger, flagsmith: spy, policy: DEFAULT_FLAG_POLICY });
+    await gate.propose({ environment: "development", feature: "dark_mode", enabled: false, reason: "bug 42", source: "mcp" });
+    const held = await gate.propose({ environment: "production", feature: "new_checkout", enabled: true, reason: "ship it", source: "mcp" });
+    await gate.approve(held.change.id, "ana");
+    expect(seen[0]).toMatch(/bug 42 \(allowed by policy, proposed via mcp\)$/);
+    expect(seen[1]).toMatch(/ship it \(approved by ana\)$/);
+  });
+
+  it("a person can undo an applied change, which restores the state before it", async () => {
+    const held = await gate.propose({ environment: "production", feature: "new_checkout", enabled: true, reason: "ship it", source: "mcp" });
+    await gate.approve(held.change.id);
+    const undo = await gate.revert(held.change.id);
+    expect(undo.change).toMatchObject({ status: "APPLIED", enabled: false, rule: "PERSON", source: "web-app user" });
+    expect(gate.get(held.change.id)?.status).toBe("REVERTED");
+    expect((await flagsmith.listFlags("production")).find((f) => f.feature === "new_checkout")?.enabled).toBe(false);
+    expect(types().slice(-3)).toEqual(["FLAG_PROPOSED", "FLAG_APPROVED", "FLAG_APPLIED"]);
+    await expect(gate.revert(held.change.id)).rejects.toThrow(/REVERTED/);
+    const blocked = await gate.propose({ environment: "qa", feature: "x", enabled: true, reason: "x", source: "mcp" });
+    await expect(gate.revert(blocked.change.id)).rejects.toBeInstanceOf(FlagGateError);
+    expect(ledger.verifyChain().ok).toBe(true);
   });
 
   it("records Flagsmith's refusal instead of claiming success", async () => {
@@ -147,7 +179,7 @@ describe("Flagsmith REST client", () => {
     expect(await client.setFlag("production", "pricing_banner", { enabled: true, value: "new" })).toEqual({ feature: "pricing_banner", description: null, enabled: true, value: "new" });
     const post = calls.find((c) => c.method === "POST")!;
     expect(post.url).toBe("https://api.flagsmith.com/api/v1/environments/99/features/7/versions/");
-    expect(JSON.parse(post.body!)).toEqual({ publish_immediately: true, feature_states_to_update: [{ feature_segment: null, enabled: true, feature_state_value: { type: "unicode", string_value: "new" } }] });
+    expect(JSON.parse(post.body!)).toMatchObject({ publish_immediately: true, feature_states_to_update: [{ feature_segment: null, enabled: true, feature_state_value: { type: "unicode", string_value: "new" } }] });
     expect(calls.some((c) => c.method === "PATCH")).toBe(false);
     // Turning a flag on without a value keeps its current value.
     await client.setFlag("production", "pricing_banner", { enabled: false });

@@ -9,7 +9,7 @@ import type { Ledger } from "../ledger/ledger";
 import type { FlagsmithClient, FlagState } from "./flagsmith";
 import { decideFlagChange, type FlagDecision, type FlagPolicy, type ProposedChange } from "./policy";
 
-export type FlagChangeStatus = "BLOCKED" | "AWAITING_APPROVAL" | "APPLIED" | "FAILED" | "REJECTED";
+export type FlagChangeStatus = "BLOCKED" | "AWAITING_APPROVAL" | "APPLIED" | "FAILED" | "REJECTED" | "REVERTED";
 
 export type FlagChange = {
   id: string;
@@ -35,7 +35,7 @@ type Row = Omit<FlagChange, "enabled" | "before"> & { enabled: number; before_js
 
 export class FlagGateError extends Error {
   constructor(
-    readonly code: "NOT_FOUND" | "NOT_WAITING",
+    readonly code: "NOT_FOUND" | "NOT_WAITING" | "NOT_REVERTIBLE",
     message: string,
   ) {
     super(message);
@@ -59,9 +59,11 @@ export function createFlagGate(deps: { db: Db; ledger: Ledger; flagsmith: Flagsm
 
   const base = (c: Pick<FlagChange, "environment" | "feature" | "enabled" | "value">) => ({ environment: c.environment, feature: c.feature, enabled: c.enabled, value: c.value });
 
-  async function apply(change: FlagChange): Promise<ProposeResult> {
+  async function apply(change: FlagChange, approvedBy: string | null = null): Promise<ProposeResult> {
+    // The reason and who allowed it go into Flagsmith's own version history too, not only into Verdict's ledger.
+    const description = `Verdict ${change.id}: ${change.reason} (${approvedBy ? `approved by ${approvedBy}` : `allowed by policy, proposed via ${change.source}`})`;
     try {
-      const after = await flagsmith.setFlag(change.environment, change.feature, { enabled: change.enabled, ...(change.value !== null && { value: change.value }) });
+      const after = await flagsmith.setFlag(change.environment, change.feature, { enabled: change.enabled, ...(change.value !== null && { value: change.value }), description });
       ledger.append({ type: "FLAG_APPLIED", intent_id: change.id, payload: { ...base(change), enabled: after.enabled, value: after.value, before: change.before } });
       setStatus(change.id, "APPLIED");
       return { change: get(change.id)!, after, message: `Applied: Flagsmith now has ${change.feature} ${after.enabled ? "on" : "off"} in ${change.environment}.` };
@@ -75,7 +77,7 @@ export function createFlagGate(deps: { db: Db; ledger: Ledger; flagsmith: Flagsm
 
   function autoChangesLastHour(): number {
     const since = new Date(now().getTime() - 3600_000).toISOString();
-    const row = db.prepare("SELECT COUNT(*) AS n FROM flag_changes WHERE decision = 'ALLOW' AND status = 'APPLIED' AND created_at >= ?").get(since) as { n: number };
+    const row = db.prepare("SELECT COUNT(*) AS n FROM flag_changes WHERE decision = 'ALLOW' AND rule IS NULL AND status IN ('APPLIED', 'REVERTED') AND created_at >= ?").get(since) as { n: number };
     return row.n;
   }
 
@@ -100,7 +102,10 @@ export function createFlagGate(deps: { db: Db; ledger: Ledger; flagsmith: Flagsm
     const value = change.value ?? null;
     ledger.append({ type: "FLAG_PROPOSED", intent_id: id, payload: { ...change, value, reason: input.reason, source: input.source, before: current } });
 
-    const result = readError
+    const connected = flagsmith.environments().includes(environment);
+    const result = !connected
+      ? { decision: "BLOCK" as const, rule: "ENVIRONMENT", reason: `"${environment}" is not connected to Flagsmith in Verdict. Connected: ${flagsmith.environments().join(", ")}.` }
+      : readError
       ? { decision: "BLOCK" as const, rule: "FLAGSMITH_UNREACHABLE", reason: `Could not read the flag from Flagsmith: ${readError}` }
       : decideFlagChange({ policy, change, current, autoChangesLastHour: autoChangesLastHour() });
     ledger.append({ type: "FLAG_DECISION", intent_id: id, payload: { environment, feature: change.feature, decision: result.decision, rule: result.rule, reason: result.reason } });
@@ -122,7 +127,30 @@ export function createFlagGate(deps: { db: Db; ledger: Ledger; flagsmith: Flagsm
     if (!change) throw new FlagGateError("NOT_FOUND", "No such flag change.");
     if (change.status !== "AWAITING_APPROVAL") throw new FlagGateError("NOT_WAITING", `This change is ${change.status}, not waiting for approval.`);
     ledger.append({ type: "FLAG_APPROVED", intent_id: id, payload: { ...base(change), by } });
-    return apply(change);
+    return apply(change, by);
+  }
+
+  /**
+   * A person undoes an applied change: the flag goes back to the state recorded before it. This is a new change
+   * of its own (proposed, approved and applied by the person, all in the ledger); the original is marked REVERTED.
+   */
+  async function revert(id: string, by = "web-app user"): Promise<ProposeResult> {
+    const original = get(id);
+    if (!original) throw new FlagGateError("NOT_FOUND", "No such flag change.");
+    if (original.status !== "APPLIED" || !original.before) throw new FlagGateError("NOT_REVERTIBLE", `This change is ${original.status} and cannot be undone.`);
+    const undoId = `fc_${randomUUID()}`;
+    const ts = now().toISOString();
+    const reason = `Undo of ${id} (${original.feature} back to ${original.before.enabled ? "on" : "off"})`;
+    const undo = { environment: original.environment, feature: original.feature, enabled: original.before.enabled, value: original.before.value };
+    ledger.append({ type: "FLAG_PROPOSED", intent_id: undoId, payload: { ...undo, reason, source: by, before: { enabled: original.enabled, value: original.value }, undoes: id } });
+    ledger.append({ type: "FLAG_APPROVED", intent_id: undoId, payload: { ...undo, by } });
+    db.prepare(
+      `INSERT INTO flag_changes (id, environment, feature, enabled, value, reason, source, decision, rule, status, before_json, error, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'ALLOW', 'PERSON', 'AWAITING_APPROVAL', ?, NULL, ?, ?)`,
+    ).run(undoId, undo.environment, undo.feature, undo.enabled ? 1 : 0, undo.value, reason, by, JSON.stringify({ enabled: original.enabled, value: original.value }), ts, ts);
+    const result = await apply(get(undoId)!, by);
+    if (result.change.status === "APPLIED") setStatus(id, "REVERTED");
+    return result;
   }
 
   function reject(id: string, by = "web-app user"): FlagChange {
@@ -138,5 +166,17 @@ export function createFlagGate(deps: { db: Db; ledger: Ledger; flagsmith: Flagsm
     return (db.prepare("SELECT * FROM flag_changes ORDER BY created_at DESC, rowid DESC LIMIT ?").all(limit) as Row[]).map(toChange);
   }
 
-  return { propose, approve, reject, list, get, policy, flagsmith };
+  /** The policy as it applies here: only environments that are connected to Flagsmith. */
+  function effectivePolicy(): FlagPolicy {
+    const envs = flagsmith.environments();
+    return { ...policy, environments: Object.fromEntries(Object.entries(policy.environments).filter(([name]) => envs.includes(name))) };
+  }
+
+  /** Every connected environment's flags in one read, for agents (fewer round trips, fewer model steps). */
+  async function snapshot() {
+    const environments = await Promise.all(flagsmith.environments().map(async (name) => ({ name, rule: policy.environments[name] ?? "BLOCKED", flags: await flagsmith.listFlags(name) })));
+    return { policy: effectivePolicy(), environments };
+  }
+
+  return { propose, approve, reject, revert, list, get, policy, effectivePolicy, snapshot, flagsmith };
 }

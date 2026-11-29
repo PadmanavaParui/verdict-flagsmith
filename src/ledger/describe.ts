@@ -26,7 +26,7 @@ export function describeEntry(e: LedgerEntry): string {
     CLAIM_ACCEPTED: `claim accepted for ${p.dispute_id}`,
     DISPUTE_RESOLVED: `dispute ${p.dispute_id} resolved, ${p.outcome}`,
     WEBHOOK: `PayPal event ${p.event_type}`,
-    FLAG_PROPOSED: `${p.source ?? "agent"} proposed ${p.enabled ? "enabling" : "disabling"} ${p.feature}${p.value != null ? ` = ${JSON.stringify(p.value)}` : ""} in ${p.environment}: ${p.reason}`,
+    FLAG_PROPOSED: `${p.undoes ? "a person undid a change: " : ""}${p.source ?? "agent"} proposed ${p.enabled ? "enabling" : "disabling"} ${p.feature}${p.value != null ? ` = ${JSON.stringify(p.value)}` : ""} in ${p.environment}: ${p.reason}`,
     FLAG_DECISION: `flag gate decision ${p.decision}${p.rule ? ` (rule ${p.rule})` : ""} for ${p.feature} in ${p.environment}`,
     FLAG_APPROVED: `a person approved the change to ${p.feature} in ${p.environment}`,
     FLAG_REJECTED: `a person rejected the change to ${p.feature} in ${p.environment}`,

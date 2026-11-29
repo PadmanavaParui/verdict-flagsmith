@@ -21,7 +21,7 @@ export type FlagsmithClient = {
   environments(): string[];
   listFlags(environment: string): Promise<FlagState[]>;
   /** Sets the environment default for one flag and returns the state Flagsmith reports back. */
-  setFlag(environment: string, feature: string, change: { enabled: boolean; value?: FlagValue }): Promise<FlagState>;
+  setFlag(environment: string, feature: string, change: { enabled: boolean; value?: FlagValue; description?: string }): Promise<FlagState>;
 };
 
 export class FlagsmithError extends Error {}
@@ -100,6 +100,7 @@ export function createFlagsmithRestClient(opts: { apiKey: string; projectId: str
         const value = change.value !== undefined ? change.value : asValue(state.feature_state_value);
         await call("POST", `/environments/${env.id}/features/${f.id}/versions/`, {
           publish_immediately: true,
+          ...(change.description && { description: change.description.slice(0, 500) }),
           feature_states_to_update: [{ feature_segment: null, enabled: change.enabled, feature_state_value: { type: "unicode", string_value: value } }],
         });
         const live = (await load(environment)).defaults.get(f.id);

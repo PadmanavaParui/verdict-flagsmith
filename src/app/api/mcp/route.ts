@@ -16,7 +16,7 @@ export async function POST(request: Request) {
     flow: purchaseFlowOrNull(),
     flags: getFlagGate(),
     userId: DEMO_USER_ID,
-    baseUrl: (process.env.APP_BASE_URL ?? "").replace(/\/+$/, ""),
+    baseUrl: publicOrigin(request),
   });
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
@@ -37,4 +37,12 @@ function purchaseFlowOrNull() {
   } catch {
     return null;
   }
+}
+
+/** The address the client used, so links in replies work locally and when deployed behind a proxy. */
+function publicOrigin(request: Request): string {
+  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+  if (!host) return (process.env.APP_BASE_URL ?? "").replace(/\/+$/, "");
+  const proto = request.headers.get("x-forwarded-proto")?.split(",")[0] ?? new URL(request.url).protocol.replace(":", "");
+  return `${proto}://${host}`;
 }

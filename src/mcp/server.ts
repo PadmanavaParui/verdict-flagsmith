@@ -148,7 +148,7 @@ export function createVerdictMcpServer(deps: McpDeps): McpServer {
       const env = environment.trim().toLowerCase();
       if (!flags.flagsmith.environments().includes(env)) return json({ error: "UNKNOWN_ENVIRONMENT", environments: flags.flagsmith.environments() }, true);
       try {
-        return json({ environment: env, environments: flags.flagsmith.environments(), policy: flags.policy, flags: await flags.flagsmith.listFlags(env) });
+        return json({ environment: env, environments: flags.flagsmith.environments(), policy: flags.effectivePolicy(), flags: await flags.flagsmith.listFlags(env) });
       } catch (err) {
         return json({ error: "FLAGSMITH_ERROR", message: err instanceof Error ? err.message : String(err) }, true);
       }

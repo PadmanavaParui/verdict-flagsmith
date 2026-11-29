@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { describeEntry } from "@/ledger/describe";
 import type { LedgerEntry, VerifyResult } from "@/ledger/ledger";
 import { Orb, OrbPanel } from "@/components/Orb";
+import { atLeast } from "@/ui/min-duration";
 
 type Export = { length: number; head_hash: string; entries: LedgerEntry[] };
 type Notice = { tone: "ok" | "bad" | "warn"; text: string } | null;
@@ -53,7 +54,7 @@ export default function LedgerPage() {
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([getJson<Export>("/api/ledger"), getJson<{ tampered: boolean }>("/api/ledger/tamper")])
+    atLeast(Promise.all([getJson<Export>("/api/ledger"), getJson<{ tampered: boolean }>("/api/ledger/tamper")]))
       .then(([ledger, flag]) => {
         if (cancelled) return;
         setData(ledger);
@@ -70,13 +71,13 @@ export default function LedgerPage() {
     setNotice(null);
     try {
       if (kind === "verify") {
-        setVerify(await getJson<VerifyResult>("/api/ledger/verify"));
+        setVerify(await atLeast(getJson<VerifyResult>("/api/ledger/verify")));
       } else if (kind === "tamper") {
-        const r = await getJson<{ seq: number; type: string }>("/api/ledger/tamper", { method: "POST" });
+        const r = await atLeast(getJson<{ seq: number; type: string }>("/api/ledger/tamper", { method: "POST" }));
         setVerify(null);
         setNotice({ tone: "warn", text: `Entry #${r.seq} (${r.type}) was edited directly in the database, without going through the ledger. Press Verify the chain.` });
       } else {
-        const r = await getJson<{ restored: boolean; seq: number | null }>("/api/ledger/reset", { method: "POST" });
+        const r = await atLeast(getJson<{ restored: boolean; seq: number | null }>("/api/ledger/reset", { method: "POST" }));
         setVerify(null);
         setNotice({ tone: "ok", text: r.restored ? `Entry #${r.seq} was put back as it was. Press Verify the chain.` : "Nothing was tampered with, so there was nothing to reset." });
       }

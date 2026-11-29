@@ -3,6 +3,7 @@
 import { Bot, Check, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Orb, OrbPanel } from "@/components/Orb";
+import { atLeast } from "@/ui/min-duration";
 import type { FlagState, LastChange } from "@/flags/flagsmith";
 import type { FlagChange } from "@/flags/gate";
 import type { FlagPolicy } from "@/flags/policy";
@@ -94,9 +95,10 @@ export default function FlagsPage() {
   // Who last changed each flag, from Flagsmith's version history: one call per flag, so refreshed less often.
   const [lastChanges, setLastChanges] = useState<Record<string, LastChange | null>>({});
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (first = false) => {
     try {
-      setData(await getJson<Data>("/api/flags"));
+      const next = getJson<Data>("/api/flags");
+      setData(await (first ? atLeast(next) : next));
       setLoadError(null);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : "Could not load the flags.");
@@ -115,10 +117,10 @@ export default function FlagsPage() {
   useEffect(() => {
     // New proposals arrive from agents over MCP, so keep the page current.
     const first = setTimeout(() => {
-      void load();
+      void load(true);
       void loadHistory();
     }, 0);
-    const t = setInterval(load, 4000);
+    const t = setInterval(() => void load(), 4000);
     const h = setInterval(loadHistory, 30_000);
     return () => {
       clearTimeout(first);
@@ -131,7 +133,7 @@ export default function FlagsPage() {
     setBusy(id + action);
     setNotice(null);
     try {
-      const r = await decide<{ message: string; change: FlagChange }>(id, action);
+      const r = await atLeast(decide<{ message: string; change: FlagChange }>(id, action));
       setNotice({ tone: r.change.status === "APPLIED" ? "ok" : r.change.status === "FAILED" ? "bad" : "warn", text: r.message });
       await load();
       void loadHistory();

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Orb, OrbPanel } from "@/components/Orb";
+import { atLeast } from "@/ui/min-duration";
 
 type Classification = "IN_MANDATE" | "VIOLATION" | "UNKNOWN";
 type Row = {
@@ -87,7 +88,7 @@ export default function DisputesPage() {
   const loadDetail = useCallback(async (id: string) => {
     setLoadingDetail(true);
     try {
-      setDetail(await call(`/api/disputes/${id}`));
+      setDetail(await atLeast(call(`/api/disputes/${id}`)));
     } catch (err) {
       setDetail(null);
       setNotice({ tone: "bad", text: err instanceof Error ? err.message : "Could not load the dispute." });
@@ -98,7 +99,7 @@ export default function DisputesPage() {
 
   useEffect(() => {
     let cancelled = false;
-    call("/api/disputes")
+    atLeast(call("/api/disputes"))
       .then((json) => !cancelled && setRows(json.disputes))
       .catch((err) => {
         if (cancelled) return;
@@ -146,7 +147,7 @@ export default function DisputesPage() {
     setBusy("sync");
     setNotice(null);
     try {
-      const s = await call("/api/reconcile", { method: "POST" });
+      const s = await atLeast(call("/api/reconcile", { method: "POST" }));
       setNotice({ tone: "ok", text: `Synced with PayPal: ${s.disputes_seen} disputes checked, ${s.disputes_opened} new, ${s.disputes_resolved} newly resolved.` });
       await loadList();
       if (selected) await loadDetail(selected);
@@ -162,11 +163,13 @@ export default function DisputesPage() {
     setBusy(action);
     setNotice(null);
     try {
-      await call(`/api/disputes/${selected}/${action}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: body ? JSON.stringify(body) : undefined,
-      });
+      await atLeast(
+        call(`/api/disputes/${selected}/${action}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: body ? JSON.stringify(body) : undefined,
+        }),
+      );
       setNotice({ tone: "ok", text: done });
     } catch (err) {
       setNotice({ tone: "bad", text: err instanceof Error ? err.message : "The action failed." });

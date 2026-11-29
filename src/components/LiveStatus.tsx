@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { describeEntry } from "@/ledger/describe";
 import type { LedgerEntry } from "@/ledger/ledger";
 import { Orb } from "@/components/Orb";
+import { atLeast } from "@/ui/min-duration";
 
 type Snapshot = {
   mandate: { budget: number; used: number } | null;
@@ -24,7 +25,7 @@ export function LiveStatus() {
       fetch(url)
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null);
-    Promise.all([get("/api/mandates/latest"), get("/api/ledger/verify"), get("/api/disputes"), get("/api/ledger")]).then(([m, v, d, l]) => {
+    atLeast(Promise.all([get("/api/mandates/latest"), get("/api/ledger/verify"), get("/api/disputes"), get("/api/ledger")])).then(([m, v, d, l]) => {
       if (cancelled) return;
       setSnap({
         mandate: m?.mandate ? { budget: m.mandate.total_budget_cents, used: m.committed_cents ?? 0 } : null,

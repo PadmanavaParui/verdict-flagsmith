@@ -6,6 +6,7 @@ import type { AgentEvent } from "@/ai/agent";
 import { MODE_EVENT } from "@/components/ModeSwitch";
 import type { Mandate } from "@/mandate/schema";
 import { Orb, OrbPanel, type OrbState } from "@/components/Orb";
+import { atLeast } from "@/ui/min-duration";
 
 type StreamEvent = AgentEvent | { type: "start"; mandate_id: string; mode: string; defences: boolean };
 type DecisionEvent = Extract<AgentEvent, { type: "decision" }>;
@@ -127,7 +128,7 @@ export default function AgentPage() {
   const refresh = useCallback(async () => {
     void loadWaiting();
     try {
-      const [m, s] = await Promise.all([fetch("/api/mandates/latest").then((r) => r.json()), fetch("/api/mode").then((r) => r.json())]);
+      const [m, s] = await atLeast(Promise.all([fetch("/api/mandates/latest").then((r) => r.json()), fetch("/api/mode").then((r) => r.json())]));
       setMandate(m);
       setMode(s.mode);
     } catch {
@@ -193,7 +194,7 @@ export default function AgentPage() {
   async function approve(intentId: string) {
     setApproving(intentId);
     try {
-      const res = await fetch(`/api/purchases/${intentId}/approve`, { method: "POST" });
+      const res = await atLeast(fetch(`/api/purchases/${intentId}/approve`, { method: "POST" }));
       const json = await res.json();
       const purchase: Purchase | undefined = res.ok ? json : json.purchase;
       if (purchase) setPurchases((prev) => ({ ...prev, [intentId]: purchase }));

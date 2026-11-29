@@ -14,11 +14,14 @@ const FAMILY: Record<string, { label: string; chip: string; dot: string }> = {
   gate: { label: "Gate", chip: "text-secondary", dot: "bg-muted" },
   paypal: { label: "PayPal", chip: "text-secondary", dot: "bg-muted" },
   dispute: { label: "Dispute", chip: "text-warn", dot: "bg-warn" },
+  flag: { label: "Flag", chip: "text-foreground", dot: "bg-[var(--accent)]" },
   alarm: { label: "Alarm", chip: "text-bad", dot: "bg-bad" },
 };
 
 function familyOf(type: string): keyof typeof FAMILY {
   if (type === "MANDATE_SIGNED") return "mandate";
+  if (type === "FLAG_FAILED") return "alarm";
+  if (type.startsWith("FLAG_")) return "flag";
   if (["VIOLATION", "UNMATCHED_CAPTURE", "RECHECK_FAILED"].includes(type)) return "alarm";
   if (["INTENT", "DECISION", "APPROVAL"].includes(type)) return "gate";
   if (type.startsWith("DISPUTE_") || type === "EVIDENCE_SUBMITTED" || type === "CLAIM_ACCEPTED") return "dispute";

@@ -122,6 +122,25 @@ CREATE TABLE IF NOT EXISTS evidence_drafts (
   created_at TEXT NOT NULL,
   PRIMARY KEY (dispute_id, stage)
 );
+-- One row per flag change an agent proposed to Flagsmith, and where it stands.
+-- status: BLOCKED, AWAITING_APPROVAL, APPLIED, FAILED, REJECTED.
+CREATE TABLE IF NOT EXISTS flag_changes (
+  id          TEXT PRIMARY KEY,
+  environment TEXT NOT NULL,
+  feature     TEXT NOT NULL,
+  enabled     INTEGER NOT NULL,
+  value       TEXT,
+  reason      TEXT NOT NULL,
+  source      TEXT NOT NULL,
+  decision    TEXT NOT NULL,
+  rule        TEXT,
+  status      TEXT NOT NULL,
+  before_json TEXT,
+  error       TEXT,
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS flag_changes_status ON flag_changes (status, created_at);
 -- The buyer's saved PayPal, used to pay with no buyer present.
 CREATE TABLE IF NOT EXISTS vault_tokens (
   user_id     TEXT PRIMARY KEY,

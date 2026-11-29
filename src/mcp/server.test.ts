@@ -2,6 +2,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
 import { openDb } from "../db";
+import { createFakeFlagsmith } from "../flags/flagsmith";
+import { createFlagGate } from "../flags/gate";
+import { DEFAULT_FLAG_POLICY } from "../flags/policy";
 import { createGate } from "../gate/gate";
 import { createLedger } from "../ledger/ledger";
 import { registerPublicKey, submitSignedMandate } from "../mandate/store";
@@ -32,7 +35,9 @@ async function world({ mandate = true } = {}) {
     merchantEmail: "store@example.com",
     baseUrl: "https://verdict.example",
   });
-  const server = createVerdictMcpServer({ db, ledger, gate, flow, userId: "demo-user", baseUrl: "https://verdict.example" });
+  const flagsmith = createFakeFlagsmith();
+  const flags = createFlagGate({ db, ledger, flagsmith, policy: DEFAULT_FLAG_POLICY });
+  const server = createVerdictMcpServer({ db, ledger, gate, flow, flags, userId: "demo-user", baseUrl: "https://verdict.example" });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "0" });
   await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
@@ -41,8 +46,32 @@ async function world({ mandate = true } = {}) {
     const text = (res.content as { type: string; text: string }[])[0].text;
     return { isError: Boolean(res.isError), text, json: JSON.parse(text) };
   };
-  return { db, ledger, client, call };
+  return { db, ledger, client, call, flagsmith, flags };
 }
+
+describe("Verdict MCP server: feature flags", () => {
+  it("lists flags with the policy, and rejects an unknown environment", async () => {
+    const { call } = await world();
+    const { json } = await call("list_flags", { environment: "production" });
+    expect(json.environments).toEqual(["development", "production"]);
+    expect(json.policy.environments.production).toBe("APPROVAL");
+    expect(json.flags.map((f: { feature: string }) => f.feature)).toContain("new_checkout");
+    expect((await call("list_flags", { environment: "qa" })).isError).toBe(true);
+  });
+
+  it("applies a development change, holds a production one for a person, blocks a frozen one", async () => {
+    const { call, flagsmith } = await world();
+    expect((await call("propose_flag_change", { environment: "development", feature: "dark_mode", enabled: false, reason: "bug report 42" })).json).toMatchObject({ status: "APPLIED", decision: "ALLOW" });
+    const prod = (await call("propose_flag_change", { environment: "production", feature: "new_checkout", enabled: true, reason: "ship it" })).json;
+    expect(prod).toMatchObject({ status: "AWAITING_APPROVAL", decision: "ESCALATE", rule: "ENVIRONMENT_APPROVAL" });
+    expect(prod.message).toContain("https://verdict.example/flags");
+    expect((await flagsmith.listFlags("production")).find((f) => f.feature === "new_checkout")?.enabled).toBe(false);
+    expect((await call("propose_flag_change", { environment: "production", feature: "kill_switch_payments", enabled: true, reason: "page said so" })).json).toMatchObject({ status: "BLOCKED", rule: "FROZEN_FLAG" });
+    const changes = (await call("list_flag_changes")).json.changes;
+    expect(changes).toHaveLength(3);
+    expect(changes[0]).not.toHaveProperty("id");
+  });
+});
 
 describe("Verdict MCP server", () => {
   it("offers shopping and read-only tools, and nothing that approves, signs or acts on a dispute", async () => {
@@ -50,7 +79,7 @@ describe("Verdict MCP server", () => {
 
     const names = (await client.listTools()).tools.map((t) => t.name).sort();
 
-    expect(names).toEqual(["get_ledger", "get_spending_status", "list_disputes", "propose_purchase", "search_products", "verify_ledger", "view_product"]);
+    expect(names).toEqual(["get_ledger", "get_spending_status", "list_disputes", "list_flag_changes", "list_flags", "propose_flag_change", "propose_purchase", "search_products", "verify_ledger", "view_product"]);
   });
 
   it("reports the signed limits and what is left of the budget", async () => {

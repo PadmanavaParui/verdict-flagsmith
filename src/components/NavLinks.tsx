@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, FileSignature, Scale, ScrollText, Store } from "lucide-react";
+import { Bot, FileSignature, Flag, Scale, ScrollText, Store } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -11,7 +11,10 @@ const STEPS = [
   { href: "/ledger", label: "Ledger", icon: ScrollText },
   { href: "/disputes", label: "Disputes", icon: Scale },
 ];
-const OTHER = [{ href: "/store", label: "Store", icon: Store }];
+const OTHER = [
+  { href: "/flags", label: "Flags", icon: Flag },
+  { href: "/store", label: "Store", icon: Store },
+];
 
 export function NavLinks() {
   const pathname = usePathname();

@@ -15,7 +15,8 @@
     "desk": "tsx --env-file-if-exists=.env.local scripts/desk.ts",
     "seed": "tsx --env-file-if-exists=.env.local scripts/seed.ts",
     "eval": "tsx --env-file-if-exists=.env.local scripts/eval.ts",
-    "mcp:check": "tsx scripts/mcp-check.ts"
+    "mcp:check": "tsx scripts/mcp-check.ts",
+    "flags:check": "tsx scripts/flags-check.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.114",

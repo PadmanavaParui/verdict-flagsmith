@@ -1,0 +1,220 @@
+"use client";
+
+import { Check, X } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Orb, OrbPanel } from "@/components/Orb";
+import type { FlagState } from "@/flags/flagsmith";
+import type { FlagChange } from "@/flags/gate";
+import type { FlagPolicy } from "@/flags/policy";
+
+type Env = { name: string; rule: string; flags: FlagState[]; error: string | null };
+type Data = { source: "flagsmith" | "fake"; policy: FlagPolicy; environments: Env[]; changes: FlagChange[] };
+type Notice = { tone: "ok" | "bad" | "warn"; text: string } | null;
+
+const STATUS_BADGE: Record<FlagChange["status"], string> = {
+  APPLIED: "badge-ok",
+  AWAITING_APPROVAL: "badge-warn",
+  BLOCKED: "badge-bad",
+  FAILED: "badge-bad",
+  REJECTED: "badge",
+};
+const RULE_TEXT: Record<string, string> = { AUTO: "agents may change", APPROVAL: "a person approves every change", BLOCKED: "agents blocked" };
+
+const time = (ts: string) => ts.replace("T", " ").replace(/\.\d+Z$/, " UTC");
+const what = (c: Pick<FlagChange, "enabled" | "value">) => `${c.enabled ? "on" : "off"}${c.value !== null ? `, value ${JSON.stringify(c.value)}` : ""}`;
+
+async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.message ?? `Request failed (${res.status}).`);
+  return json as T;
+}
+
+export default function FlagsPage() {
+  const [data, setData] = useState<Data | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setData(await getJson<Data>("/api/flags"));
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Could not load the flags.");
+    }
+  }, []);
+
+  useEffect(() => {
+    // New proposals arrive from agents over MCP, so keep the page current.
+    const first = setTimeout(load, 0);
+    const t = setInterval(load, 4000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(t);
+    };
+  }, [load]);
+
+  async function act(id: string, action: "approve" | "reject") {
+    setBusy(id + action);
+    setNotice(null);
+    try {
+      const r = await getJson<{ message: string; change: FlagChange }>(`/api/flags/changes/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
+      setNotice({ tone: r.change.status === "APPLIED" ? "ok" : r.change.status === "FAILED" ? "bad" : "warn", text: r.message });
+      await load();
+    } catch (err) {
+      setNotice({ tone: "bad", text: err instanceof Error ? err.message : "That did not work. Try again." });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const waiting = data?.changes.filter((c) => c.status === "AWAITING_APPROVAL") ?? [];
+  const history = data?.changes.filter((c) => c.status !== "AWAITING_APPROVAL") ?? [];
+
+  return (
+    <main className="page">
+      <p className="eyebrow">Feature flags</p>
+      <h1 className="page-title mt-1">Flags</h1>
+      <p className="lede">
+        AI agents propose Flagsmith flag changes through Verdict&apos;s MCP server. Plain code checks each one against the policy: it is applied at
+        once, held here for a person, or blocked. The agent never holds the Flagsmith key, and every step goes into the ledger.
+      </p>
+
+      {loadError && (
+        <p role="alert" className="notice notice-bad mt-6">
+          {loadError}
+        </p>
+      )}
+      {!data && !loadError && (
+        <div className="mt-8" aria-busy="true">
+          <OrbPanel state="connecting" title="Reading Flagsmith" detail="Loading every environment's flags" />
+        </div>
+      )}
+
+      {data && (
+        <>
+          {data.source === "fake" && (
+            <p className="notice notice-warn mt-6">No FLAGSMITH_API_KEY is set, so this page is using an in-memory stand-in for Flagsmith.</p>
+          )}
+
+          <section className="mt-8" aria-label="Waiting for you">
+            <h2 className="text-base font-semibold">Waiting for you {waiting.length > 0 && <span className="badge badge-warn ml-2">{waiting.length}</span>}</h2>
+            {waiting.length === 0 ? (
+              <p className="card mt-3 text-sm text-muted">Nothing is waiting. Changes the gate escalates appear here for you to approve or reject.</p>
+            ) : (
+              <ul className="mt-3 space-y-3">
+                {waiting.map((c) => (
+                  <li key={c.id} data-testid="waiting-change" className="card rise">
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                      <div className="min-w-0">
+                        <p className="font-mono text-sm font-semibold">
+                          {c.feature} <span className="font-normal text-muted">in</span> {c.environment}
+                        </p>
+                        <p className="mt-1 text-sm">
+                          {c.before ? what(c.before) : "unknown"} → <span className="font-semibold">{what(c)}</span>
+                        </p>
+                        <p className="mt-2 text-sm text-secondary">
+                          The agent&apos;s reason: <q>{c.reason}</q>
+                        </p>
+                        <p className="mt-1 text-xs text-muted">
+                          Escalated by rule {c.rule} · {c.source} · {time(c.created_at)}
+                        </p>
+                      </div>
+                      <div className="flex gap-3">
+                        <button type="button" className="btn btn-primary" disabled={busy !== null} onClick={() => act(c.id, "approve")}>
+                          {busy === c.id + "approve" ? <Orb state="working" onDark /> : <Check aria-hidden="true" size={16} strokeWidth={1.5} />}
+                          Approve
+                        </button>
+                        <button type="button" className="btn" disabled={busy !== null} onClick={() => act(c.id, "reject")}>
+                          <X aria-hidden="true" size={16} strokeWidth={1.5} />
+                          Reject
+                        </button>
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {notice && (
+            <p role="status" className={`notice notice-${notice.tone} rise mt-4`}>
+              {notice.text}
+            </p>
+          )}
+
+          <section className="mt-8 grid gap-4 lg:grid-cols-2" aria-label="Environments">
+            {data.environments.map((env) => (
+              <div key={env.name} className="card">
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="font-mono text-base font-semibold">{env.name}</h2>
+                  <span className={`badge ${env.rule === "AUTO" ? "badge-ok" : env.rule === "APPROVAL" ? "badge-warn" : "badge-bad"}`}>{RULE_TEXT[env.rule] ?? env.rule}</span>
+                </div>
+                {env.error ? (
+                  <p className="notice notice-bad mt-3 text-sm">{env.error}</p>
+                ) : (
+                  <ul className="mt-3 [&>li+li]:border-t [&>li+li]:border-t-line">
+                    {env.flags.map((f) => (
+                      <li key={f.feature} className="flex items-center justify-between gap-3 py-2">
+                        <div className="min-w-0">
+                          <p className="font-mono text-sm">{f.feature}</p>
+                          {(f.description || f.value !== null) && (
+                            <p className="truncate text-xs text-muted">
+                              {f.description}
+                              {f.value !== null && ` · value ${JSON.stringify(f.value)}`}
+                            </p>
+                          )}
+                        </div>
+                        <span className={`badge ${f.enabled ? "badge-ok" : ""}`}>{f.enabled ? "On" : "Off"}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ))}
+          </section>
+
+          <section className="card mt-4" aria-label="Policy">
+            <h2 className="text-base font-semibold">The policy</h2>
+            <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-secondary">
+              {Object.entries(data.policy.environments).map(([name, rule]) => (
+                <li key={name}>
+                  <span className="font-mono">{name}</span>: {RULE_TEXT[rule]}
+                </li>
+              ))}
+              <li>Never changed by an agent: {data.policy.frozen_flags.map((f) => <code key={f} className="mx-0.5 font-mono">{f}</code>)}</li>
+              <li>A person approves every change to: {data.policy.protected_flags.map((f) => <code key={f} className="mx-0.5 font-mono">{f}</code>)}</li>
+              <li>After {data.policy.max_auto_changes_per_hour} unattended changes in an hour, the rest wait for a person.</li>
+              <li>Agents cannot create flags, and a change that changes nothing is refused.</li>
+            </ul>
+          </section>
+
+          <section className="mt-8" aria-label="History">
+            <h2 className="text-base font-semibold">Proposed changes, newest first</h2>
+            {history.length === 0 ? (
+              <p className="card mt-3 text-sm text-muted">No changes yet. Connect an agent to /api/mcp and ask it to change a flag.</p>
+            ) : (
+              <ol className="card mt-3 !p-0 [&>li+li]:border-t [&>li+li]:border-t-line">
+                {history.map((c) => (
+                  <li key={c.id} className="flex flex-wrap items-start justify-between gap-3 px-5 py-3">
+                    <div className="min-w-0">
+                      <p className="font-mono text-sm">
+                        {c.feature} → {what(c)} <span className="text-muted">in {c.environment}</span>
+                      </p>
+                      <p className="mt-0.5 text-xs text-muted">
+                        {c.rule ? `Rule ${c.rule}` : "Inside the policy"} · <q>{c.reason}</q> · {time(c.created_at)}
+                      </p>
+                      {c.error && <p className="mt-1 text-xs text-bad">{c.error}</p>}
+                    </div>
+                    <span className={`badge ${STATUS_BADGE[c.status]}`}>{c.status.replace("_", " ").toLowerCase()}</span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+        </>
+      )}
+    </main>
+  );
+}

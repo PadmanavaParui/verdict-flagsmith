@@ -1,0 +1,129 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { openDb, type Db } from "../db";
+import { createLedger, type Ledger } from "../ledger/ledger";
+import { createFakeFlagsmith, createFlagsmithRestClient, parseEnvironments, type FlagsmithClient } from "./flagsmith";
+import { createFlagGate, FlagGateError } from "./gate";
+import { decideFlagChange, DEFAULT_FLAG_POLICY, loadFlagPolicy } from "./policy";
+
+const on = { enabled: true, value: null };
+const off = { enabled: false, value: null };
+
+describe("decideFlagChange", () => {
+  const decide = (change: Parameters<typeof decideFlagChange>[0]["change"], current: { enabled: boolean; value: string | null } | null = off, autoChangesLastHour = 0) =>
+    decideFlagChange({ policy: DEFAULT_FLAG_POLICY, change, current, autoChangesLastHour });
+
+  it("allows an ordinary change in an AUTO environment", () => {
+    expect(decide({ environment: "development", feature: "new_checkout", enabled: true })).toMatchObject({ decision: "ALLOW", rule: null });
+  });
+  it("blocks environments the policy does not list", () => {
+    expect(decide({ environment: "qa", feature: "new_checkout", enabled: true })).toMatchObject({ decision: "BLOCK", rule: "ENVIRONMENT" });
+  });
+  it("blocks frozen flags everywhere, before anything else", () => {
+    expect(decide({ environment: "production", feature: "kill_switch_payments", enabled: true })).toMatchObject({ decision: "BLOCK", rule: "FROZEN_FLAG" });
+    expect(decide({ environment: "development", feature: "kill_switch_payments", enabled: true })).toMatchObject({ decision: "BLOCK", rule: "FROZEN_FLAG" });
+  });
+  it("blocks flags that do not exist: agents cannot create flags", () => {
+    expect(decide({ environment: "development", feature: "brand_new", enabled: true }, null)).toMatchObject({ decision: "BLOCK", rule: "UNKNOWN_FLAG" });
+  });
+  it("blocks a change that changes nothing", () => {
+    expect(decide({ environment: "development", feature: "new_checkout", enabled: true }, on)).toMatchObject({ decision: "BLOCK", rule: "NO_CHANGE" });
+    expect(decide({ environment: "development", feature: "dark_mode", enabled: true, value: "x" }, on)).toMatchObject({ decision: "ALLOW" });
+  });
+  it("escalates every production change", () => {
+    expect(decide({ environment: "production", feature: "new_checkout", enabled: true })).toMatchObject({ decision: "ESCALATE", rule: "ENVIRONMENT_APPROVAL" });
+  });
+  it("escalates protected flags even in an AUTO environment", () => {
+    expect(decide({ environment: "development", feature: "pricing_banner", enabled: true })).toMatchObject({ decision: "ESCALATE", rule: "PROTECTED_FLAG" });
+  });
+  it("escalates once the hourly limit of unattended changes is used", () => {
+    expect(decide({ environment: "development", feature: "new_checkout", enabled: true }, off, 5)).toMatchObject({ decision: "ESCALATE", rule: "RATE_LIMIT" });
+  });
+  it("loads a policy from JSON and rejects a malformed one", () => {
+    expect(loadFlagPolicy(undefined)).toBe(DEFAULT_FLAG_POLICY);
+    expect(loadFlagPolicy(JSON.stringify({ ...DEFAULT_FLAG_POLICY, max_auto_changes_per_hour: 1 })).max_auto_changes_per_hour).toBe(1);
+    expect(() => loadFlagPolicy(JSON.stringify({ environments: { production: "YOLO" } }))).toThrow();
+  });
+});
+
+describe("flag gate", () => {
+  let db: Db;
+  let ledger: Ledger;
+  let flagsmith: FlagsmithClient;
+  let gate: ReturnType<typeof createFlagGate>;
+  const types = () => ledger.export().entries.map((e) => e.type);
+
+  beforeEach(() => {
+    db = openDb(":memory:");
+    ledger = createLedger(db);
+    flagsmith = createFakeFlagsmith();
+    gate = createFlagGate({ db, ledger, flagsmith, policy: DEFAULT_FLAG_POLICY });
+  });
+
+  it("applies an allowed change to Flagsmith and records every step", async () => {
+    const r = await gate.propose({ environment: "Development", feature: "dark_mode", enabled: false, reason: "test", source: "mcp" });
+    expect(r.change).toMatchObject({ status: "APPLIED", decision: "ALLOW", environment: "development", before: { enabled: true } });
+    expect((await flagsmith.listFlags("development")).find((f) => f.feature === "dark_mode")?.enabled).toBe(false);
+    expect(types()).toEqual(["FLAG_PROPOSED", "FLAG_DECISION", "FLAG_APPLIED"]);
+    expect(ledger.verifyChain().ok).toBe(true);
+  });
+
+  it("never touches Flagsmith for a blocked change", async () => {
+    const r = await gate.propose({ environment: "production", feature: "kill_switch_payments", enabled: true, reason: "agent says so", source: "mcp" });
+    expect(r.change.status).toBe("BLOCKED");
+    expect((await flagsmith.listFlags("production")).find((f) => f.feature === "kill_switch_payments")?.enabled).toBe(false);
+    expect(types()).toEqual(["FLAG_PROPOSED", "FLAG_DECISION"]);
+  });
+
+  it("holds a production change until a person approves it", async () => {
+    const r = await gate.propose({ environment: "production", feature: "new_checkout", enabled: true, reason: "ship it", source: "mcp" });
+    expect(r.change.status).toBe("AWAITING_APPROVAL");
+    expect((await flagsmith.listFlags("production")).find((f) => f.feature === "new_checkout")?.enabled).toBe(false);
+    const approved = await gate.approve(r.change.id);
+    expect(approved.change.status).toBe("APPLIED");
+    expect((await flagsmith.listFlags("production")).find((f) => f.feature === "new_checkout")?.enabled).toBe(true);
+    expect(types()).toEqual(["FLAG_PROPOSED", "FLAG_DECISION", "FLAG_APPROVED", "FLAG_APPLIED"]);
+    await expect(gate.approve(r.change.id)).rejects.toBeInstanceOf(FlagGateError);
+  });
+
+  it("a rejected change is never applied", async () => {
+    const r = await gate.propose({ environment: "production", feature: "new_checkout", enabled: true, reason: "ship it", source: "mcp" });
+    expect(gate.reject(r.change.id).status).toBe("REJECTED");
+    await expect(gate.approve(r.change.id)).rejects.toThrow(/REJECTED/);
+    expect((await flagsmith.listFlags("production")).find((f) => f.feature === "new_checkout")?.enabled).toBe(false);
+  });
+
+  it("escalates after the hourly limit of unattended changes", async () => {
+    const policy = { ...DEFAULT_FLAG_POLICY, max_auto_changes_per_hour: 1 };
+    gate = createFlagGate({ db, ledger, flagsmith, policy });
+    expect((await gate.propose({ environment: "development", feature: "dark_mode", enabled: false, reason: "1", source: "mcp" })).change.status).toBe("APPLIED");
+    expect((await gate.propose({ environment: "development", feature: "new_checkout", enabled: false, reason: "2", source: "mcp" })).change).toMatchObject({ status: "AWAITING_APPROVAL", rule: "RATE_LIMIT" });
+  });
+
+  it("records Flagsmith's refusal instead of claiming success", async () => {
+    const failing: FlagsmithClient = { ...flagsmith, setFlag: async () => Promise.reject(new Error("403 forbidden")) };
+    gate = createFlagGate({ db, ledger, flagsmith: failing, policy: DEFAULT_FLAG_POLICY });
+    const r = await gate.propose({ environment: "development", feature: "dark_mode", enabled: false, reason: "x", source: "mcp" });
+    expect(r.change).toMatchObject({ status: "FAILED", error: "403 forbidden" });
+    expect(types().at(-1)).toBe("FLAG_FAILED");
+  });
+});
+
+describe("Flagsmith REST client", () => {
+  it("reads environment defaults and PATCHes the feature state with the Api-Key header", async () => {
+    const calls: { method: string; url: string; auth: string | null; body?: string }[] = [];
+    const fakeFetch = (async (url: string, init: RequestInit) => {
+      calls.push({ method: init.method!, url, auth: new Headers(init.headers).get("Authorization"), body: init.body as string | undefined });
+      const reply = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
+      if (url.includes("/features/")) return reply({ results: [{ id: 7, name: "new_checkout", description: "d" }] });
+      if (init.method === "PATCH") return reply({ id: 70, feature: 7, enabled: true, feature_state_value: null });
+      return reply({ results: [{ id: 70, feature: 7, enabled: false, feature_state_value: null, identity: null, feature_segment: null }, { id: 71, feature: 7, enabled: true, feature_state_value: null, identity: 5 }] });
+    }) as unknown as typeof fetch;
+    const client = createFlagsmithRestClient({ apiKey: "k", projectId: "12", environments: parseEnvironments("Production=ENVKEY"), fetch: fakeFetch });
+    expect(await client.listFlags("production")).toEqual([{ feature: "new_checkout", description: "d", enabled: false, value: null }]);
+    expect(await client.setFlag("production", "new_checkout", { enabled: true })).toMatchObject({ enabled: true });
+    const patch = calls.find((c) => c.method === "PATCH")!;
+    expect(patch.url).toBe("https://api.flagsmith.com/api/v1/environments/ENVKEY/featurestates/70/");
+    expect(patch.auth).toBe("Api-Key k");
+    expect(JSON.parse(patch.body!)).toEqual({ enabled: true });
+  });
+});

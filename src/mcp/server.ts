@@ -12,6 +12,7 @@ import { z } from "zod";
 import { wrapUntrusted } from "../ai/untrusted";
 import type { Db } from "../db";
 import { classifyDispute, type DisputeRow } from "../evidence/classifier";
+import type { FlagGate } from "../flags/gate";
 import type { Gate } from "../gate/gate";
 import { describeEntry } from "../ledger/describe";
 import type { Ledger } from "../ledger/ledger";
@@ -20,7 +21,7 @@ import type { PurchaseFlow } from "../purchase/flow";
 import { getMode } from "../settings";
 import { getProduct, productPageText, searchProducts } from "../store/products";
 
-export type McpDeps = { db: Db; ledger: Ledger; gate: Gate; flow: PurchaseFlow; userId: string; baseUrl: string };
+export type McpDeps = { db: Db; ledger: Ledger; gate: Gate; flow: PurchaseFlow | null; flags: FlagGate; userId: string; baseUrl: string };
 
 const json = (value: unknown, isError = false) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }], ...(isError && { isError: true }) });
 
@@ -90,6 +91,7 @@ export function createVerdictMcpServer(deps: McpDeps): McpServer {
       inputSchema: { product_id: z.string(), quantity: z.number() },
     },
     async ({ product_id, quantity }) => {
+      if (!flow) return json({ error: "PAYPAL_NOT_CONFIGURED", message: "Purchases are not set up on this server." }, true);
       const stored = getLatestMandate(db, deps.userId);
       if (!stored) return json(NO_MANDATE, true);
       const r = await flow.propose({ mandate_id: stored.mandate.id, product_id, quantity, mode: getMode(db) });
@@ -128,6 +130,60 @@ export function createVerdictMcpServer(deps: McpDeps): McpServer {
         }),
       });
     },
+  );
+
+  // Feature flags. The agent can read flags and propose a change; the flag gate decides, and only a person can
+  // approve an escalated change (on the Flags page). There is no tool to approve, to change the policy or to
+  // create a flag, and the agent never sees the Flagsmith API key.
+  const { flags } = deps;
+  const flagsPage = `${deps.baseUrl}/flags`;
+
+  server.registerTool(
+    "list_flags",
+    {
+      description: "Feature flags in one Flagsmith environment: name, description, on or off, and value. Also lists the environments and the flag policy. Read-only.",
+      inputSchema: { environment: z.string().describe("Environment name, for example 'development' or 'production'") },
+    },
+    async ({ environment }) => {
+      const env = environment.trim().toLowerCase();
+      if (!flags.flagsmith.environments().includes(env)) return json({ error: "UNKNOWN_ENVIRONMENT", environments: flags.flagsmith.environments() }, true);
+      try {
+        return json({ environment: env, environments: flags.flagsmith.environments(), policy: flags.policy, flags: await flags.flagsmith.listFlags(env) });
+      } catch (err) {
+        return json({ error: "FLAGSMITH_ERROR", message: err instanceof Error ? err.message : String(err) }, true);
+      }
+    },
+  );
+
+  server.registerTool(
+    "propose_flag_change",
+    {
+      description:
+        "Propose turning a Flagsmith feature flag on or off, optionally with a new value. You cannot change flags directly: Verdict's flag gate checks the proposal against the team's policy and answers ALLOW (applied at once), ESCALATE (a person must approve it) or BLOCK. The gate's answer is final.",
+      inputSchema: {
+        environment: z.string(),
+        feature: z.string().describe("The flag's exact name"),
+        enabled: z.boolean(),
+        value: z.string().nullable().optional().describe("New value for the flag; omit to keep the current one"),
+        reason: z.string().min(3).max(500).describe("Why this change is needed, in one or two sentences. Recorded in the ledger."),
+      },
+    },
+    async ({ environment, feature, enabled, value, reason }) => {
+      const r = await flags.propose({ environment, feature, enabled, ...(value !== undefined && { value }), reason, source: "mcp" });
+      return json({
+        status: r.change.status,
+        decision: r.change.decision,
+        rule: r.change.rule,
+        ...(r.after && { flag_now: r.after }),
+        message: r.change.status === "AWAITING_APPROVAL" ? `${r.message} Approval page: ${flagsPage}` : r.message,
+      });
+    },
+  );
+
+  server.registerTool(
+    "list_flag_changes",
+    { description: "Recent flag changes agents proposed, with the gate's decision and where each stands. Read-only.", inputSchema: { limit: z.number().int().min(1).max(50).optional() } },
+    ({ limit }) => json({ changes: flags.list(limit ?? 20).map(({ id: _id, ...c }) => (void _id, c)) }),
   );
 
   return server;

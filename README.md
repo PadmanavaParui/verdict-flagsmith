@@ -1,12 +1,73 @@
 # Verdict
 
-**A flight recorder for AI agents that spend money through PayPal.**
+**A gate between AI agents and the things they can break: your feature flags and your money.**
+
+AI agents can now change production directly: Flagsmith ships an MCP server, and any coding agent with an API key can flip a flag in production. Verdict sits in between. The agent proposes a change, plain code checks it against your team's policy, a person approves the risky ones, and every step goes into a hash-chained ledger that cannot be quietly rewritten.
+
+- **Built for:** Toggle Wars, the Flagsmith hackathon (Track 02, AI Agents and Feature Flags). Verdict began as a PayPal AI Hackathon project (a gate for agents that spend money); the feature flag gate below was built during Toggle Wars, on top of the same ledger and MCP server.
+- **License:** MIT
+
+## Feature flags: the agent proposes, the gate decides, a person approves
+
+Connect any MCP client (Claude Code, Cursor, your own agent) to Verdict instead of giving it a Flagsmith key:
+
+```bash
+claude mcp add --transport http verdict http://localhost:3000/api/mcp
+```
+
+Then ask it something like "turn on new_checkout in production". The agent gets three flag tools:
+
+| Tool | What it does |
+| --- | --- |
+| `list_flags` | One environment's flags from Flagsmith (on/off, value, description), plus the environments and the policy. Read-only |
+| `propose_flag_change` | Propose turning a flag on or off, optionally with a new value, with a reason. The gate answers ALLOW, ESCALATE or BLOCK |
+| `list_flag_changes` | Recent proposals and where each stands. Read-only |
+
+There is deliberately no tool to approve a change, edit the policy or create a flag, and the agent never sees the Flagsmith API key. Only Verdict's server holds it.
+
+**The policy** ([src/flags/policy.ts](src/flags/policy.ts), overridable with `FLAG_POLICY_JSON`) is checked in this order; the first rule that does not pass decides:
+
+| Rule | Default | Outcome |
+| --- | --- | --- |
+| `ENVIRONMENT` | only `development`, `staging` and `production` are open to agents | BLOCK |
+| `FROZEN_FLAG` | `kill_switch_*` can never be changed by an agent | BLOCK |
+| `UNKNOWN_FLAG` | agents cannot create flags | BLOCK |
+| `NO_CHANGE` | a change that changes nothing is refused | BLOCK |
+| `ENVIRONMENT_APPROVAL` | every `production` change waits for a person | ESCALATE |
+| `PROTECTED_FLAG` | every change to `pricing_*` waits for a person, in any environment | ESCALATE |
+| `RATE_LIMIT` | after 5 unattended changes in an hour, the rest wait | ESCALATE |
+
+An allowed change is applied to Flagsmith at once. An escalated one appears under **Waiting for you** on the **Flags** page, with the agent's reason and the before and after state; a person approves it (Verdict re-reads the flag, then applies it) or rejects it. If Flagsmith refuses the write, the change is recorded as FAILED, never as done.
+
+Every step is a ledger entry: `FLAG_PROPOSED` (with the flag's state before), `FLAG_DECISION`, `FLAG_APPROVED` or `FLAG_REJECTED`, then `FLAG_APPLIED` or `FLAG_FAILED`. The **Ledger** page and the `verify_ledger` tool re-check the whole hash chain, so "who turned this on in production, and who allowed it" always has an answer.
+
+### How Flagsmith is used
+
+- **Admin REST API** ([src/flags/flagsmith.ts](src/flags/flagsmith.ts)), authenticated with an Organisation API key (`Authorization: Api-Key <key>`):
+  - `GET /api/v1/projects/{project}/features/` for flag names and descriptions
+  - `GET /api/v1/environments/{env key}/featurestates/` for each environment's default state (identity and segment overrides are left alone)
+  - `PATCH /api/v1/environments/{env key}/featurestates/{id}/` with `enabled` and `feature_state_value` to apply an approved change
+- Works with Flagsmith Cloud or self-hosted (`FLAGSMITH_API_URL=http://localhost:8000/api/v1`).
+- Without `FLAGSMITH_API_KEY` the app uses an in-memory stand-in with the same four demo flags, so it runs with no account.
+
+### Run the flag gate
+
+1. In Flagsmith, create a project with `development` and `production` environments and a few flags (the demo uses `new_checkout`, `dark_mode`, `pricing_banner`, `kill_switch_payments`). Create an Organisation API key under Organisation Settings > API Access.
+2. In `.env.local` set `FLAGSMITH_API_KEY`, `FLAGSMITH_PROJECT_ID` (the number in the dashboard URL) and `FLAGSMITH_ENVIRONMENTS=development=<dev env key>,production=<prod env key>`.
+3. `npm install`, then `npm run dev` and open http://localhost:3000/flags.
+4. `npm run flags:check` connects as an MCP client and runs one change of each kind: a development flip (applied), a production rollout (held for you on the Flags page) and a kill switch (blocked). Approve the held one and watch it change in the Flagsmith dashboard.
+
+The flag gate is covered by unit tests in [src/flags/gate.test.ts](src/flags/gate.test.ts) and [src/mcp/server.test.ts](src/mcp/server.test.ts): every rule, approve and reject, Flagsmith refusing a write, and the exact REST calls.
+
+**Tools statement.** The code was written with Claude Code.
+
+---
+
+# The original Verdict: a flight recorder for agents that spend money through PayPal
 
 When an AI agent spends your money and the payment is later disputed, nobody can prove what you allowed. Verdict records what the user allowed and what the agent did, in a log that cannot be quietly rewritten, and uses that record to settle a PayPal dispute for whichever side is right.
 
-- **Hosted demo:** https://system-audit.onrender.com (PayPal sandbox only; the first load can take up to a minute while the free instance wakes)
-- **Built for:** the PayPal AI Hackathon
-- **License:** MIT
+- **Hosted demo (PayPal part only):** https://system-audit.onrender.com (PayPal sandbox only; the first load can take up to a minute while the free instance wakes)
 
 ![The Verdict home page: the question it answers, next to the live ledger from the PayPal sandbox](docs/screenshots/overview.png)
 
@@ -71,7 +132,7 @@ The model inside the app is Google Gemini through the Vercel AI SDK, behind one 
 
 The model never decides whether a payment is allowed, never moves money, never writes to the ledger and never decides which side a dispute favours. Those are all plain code with tests.
 
-**Tools statement.** Gemini runs inside the app in the three roles above. The code was written with Claude Code.
+Gemini runs inside the app in the three roles above. The flag gate uses no model: the agent is whatever MCP client you connect.
 
 ## Connect your own agent (MCP)
 

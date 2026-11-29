@@ -6,6 +6,9 @@ import { createDesk, type Desk } from "./evidence/desk";
 import { draftNotes } from "./evidence/notes";
 import { createGate, type Gate } from "./gate/gate";
 import { createLedger, type Ledger } from "./ledger/ledger";
+import { getFlagsmithClient } from "./flags/flagsmith";
+import { createFlagGate, type FlagGate } from "./flags/gate";
+import { loadFlagPolicy } from "./flags/policy";
 import { MandateError } from "./mandate/store";
 import { getPayPalClient } from "./paypal/client";
 import { createPurchaseFlow, type PurchaseFlow } from "./purchase/flow";
@@ -20,6 +23,11 @@ export function getLedger(): Ledger {
 
 export function getGate(): Gate {
   return createGate(getDb(), getLedger());
+}
+
+/** The flag gate wired to Flagsmith (or to the in-memory fake when FLAGSMITH_API_KEY is not set). */
+export function getFlagGate(): FlagGate {
+  return createFlagGate({ db: getDb(), ledger: getLedger(), flagsmith: getFlagsmithClient(), policy: loadFlagPolicy() });
 }
 
 /** The purchase flow wired to the real PayPal sandbox. */

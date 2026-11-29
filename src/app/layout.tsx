@@ -18,7 +18,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "Verdict",
-  description: "A flight recorder for AI agents that spend money through PayPal.",
+  description: "A gate and flight recorder for AI agents: feature flags in Flagsmith and payments through PayPal.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -37,7 +37,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <div className="lg:mt-auto">
             <ModeSwitch />
             <p className="mt-4 hidden border-t border-white/15 px-0.5 pt-4 text-xs leading-relaxed text-background/60 lg:block">
-              PayPal sandbox only. No real money moves and no real goods are sold.
+              Flags change your real Flagsmith project. Payments use the PayPal sandbox only: no real money moves.
             </p>
           </div>
         </aside>

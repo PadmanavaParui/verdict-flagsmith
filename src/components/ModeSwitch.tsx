@@ -67,10 +67,10 @@ export function ModeSwitch() {
     <>
       <div>
         <p className="flex items-center justify-between px-0.5 pb-2 text-xs text-background/50">
-          <span>Gate mode</span>
+          <span>Payment gate mode</span>
           {state === "loading" && <span>Loading…</span>}
         </p>
-        <div role="radiogroup" aria-label="Gate mode" className="flex gap-0.5 rounded-lg border border-white/15 bg-white/10 p-0.5">
+        <div role="radiogroup" aria-label="Payment gate mode" className="flex gap-0.5 rounded-lg border border-white/15 bg-white/10 p-0.5">
           {option("ENFORCE", "Enforce", "bg-background text-ok")}
           {option("OBSERVE", "Observe", "bg-background text-warn")}
         </div>

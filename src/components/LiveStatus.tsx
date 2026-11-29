@@ -42,7 +42,7 @@ export function LiveStatus() {
   return (
     <section aria-label="The ledger of this demo, live" className="card rise !p-0 [animation-delay:120ms]">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
-        <p className="text-sm font-medium">Ledger, live from the sandbox</p>
+        <p className="text-sm font-medium">Ledger, live</p>
         {loading ? (
           <Orb state="breathing" label="Loading the ledger" />
         ) : snap.ledger ? (

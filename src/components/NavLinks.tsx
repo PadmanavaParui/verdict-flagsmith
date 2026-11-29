@@ -11,10 +11,8 @@ const STEPS = [
   { href: "/ledger", label: "Ledger", icon: ScrollText },
   { href: "/disputes", label: "Disputes", icon: Scale },
 ];
-const OTHER = [
-  { href: "/flags", label: "Flags", icon: Flag },
-  { href: "/store", label: "Store", icon: Store },
-];
+const FLAGS = [{ href: "/flags", label: "Flags", icon: Flag }];
+const OTHER = [{ href: "/store", label: "Store", icon: Store }];
 
 export function NavLinks() {
   const pathname = usePathname();
@@ -42,7 +40,9 @@ export function NavLinks() {
 
   return (
     <>
-      <p className="hidden px-2.5 pb-2 text-xs text-background/50 lg:block">The demo, in order</p>
+      <p className="hidden px-2.5 pb-2 text-xs text-background/50 lg:block">Feature flags (Flagsmith)</p>
+      <div className="flex flex-wrap gap-1 lg:flex-col">{FLAGS.map((s) => row(s))}</div>
+      <p className="hidden px-2.5 pb-2 pt-6 text-xs text-background/50 lg:block">Payments (PayPal), in order</p>
       <div className="flex flex-wrap gap-1 lg:flex-col">{STEPS.map((s, i) => row(s, i + 1))}</div>
       <p className="hidden px-2.5 pb-2 pt-6 text-xs text-background/50 lg:block">Also</p>
       <div className="flex flex-wrap gap-1 lg:flex-col">{OTHER.map((s) => row(s))}</div>

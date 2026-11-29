@@ -46,9 +46,10 @@ async function DemoButton() {
   const flag = await readFlag("show_demo_button");
   if (!flag.enabled) return null;
   return (
-    <Link href="/flags" data-testid="demo-button" className="btn btn-lg">
+    <Link href="/flags" data-testid="demo-button" className="group btn btn-primary btn-lg">
       <Flag aria-hidden="true" size={16} strokeWidth={1.5} />
-      Try the flag gate demo
+      Try the flag gate
+      <ArrowRight aria-hidden="true" size={16} strokeWidth={1.5} className="arrow-nudge" />
     </Link>
   );
 }
@@ -58,25 +59,23 @@ export default function Home() {
     <main className="page">
       <div className="grid grid-cols-1 items-center gap-10 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
         <div>
-          <p className="eyebrow">A flight recorder for AI agents that pay with PayPal</p>
+          <p className="eyebrow">A gate and a flight recorder for AI agents</p>
           <h1 className="mt-3 text-4xl font-semibold leading-[1.08] tracking-[-0.02em] sm:text-[3.5rem]">
-            When an AI agent spends your money, who can prove what you allowed
+            Let AI agents act, without handing them the keys
           </h1>
           <p className="mt-5 max-w-xl text-base leading-relaxed text-secondary">
-            Verdict records what you allowed a shopping agent to do and what it actually did. Plain code checks every purchase against rules you
-            signed. If a payment is disputed, the record settles it for whichever side is right.
+            Agents propose; plain code checks every proposal against your rules; a person approves the risky ones; and every step goes into a log
+            that cannot be quietly rewritten. Verdict does this for <strong className="font-semibold text-foreground">feature flags in Flagsmith</strong>{" "}
+            and for <strong className="font-semibold text-foreground">payments through PayPal</strong>.
           </p>
           <div className="mt-7 flex flex-wrap gap-3">
-            <Link href="/mandate" className="group btn btn-primary btn-lg">
-              Sign your rules
-              <ArrowRight aria-hidden="true" size={16} strokeWidth={1.5} className="arrow-nudge" />
-            </Link>
-            <Link href="/disputes" className="btn btn-lg">
-              See a settled dispute
-            </Link>
             <Suspense fallback={null}>
               <DemoButton />
             </Suspense>
+            <Link href="/mandate" className="group btn btn-lg">
+              Payments: sign your rules
+              <ArrowRight aria-hidden="true" size={16} strokeWidth={1.5} className="arrow-nudge" />
+            </Link>
           </div>
         </div>
         <LiveStatus />
@@ -84,7 +83,7 @@ export default function Home() {
 
       <section className="mt-16 grid grid-cols-1 gap-x-10 gap-y-6 lg:grid-cols-[16rem_1fr]">
         <div>
-          <h2 className="text-xl font-semibold tracking-[-0.01em]">Try it in four steps</h2>
+          <h2 className="text-xl font-semibold tracking-[-0.01em]">Payments: try it in four steps</h2>
           <p className="mt-2 text-sm text-secondary">Each takes under a minute. The numbers match the sidebar</p>
         </div>
         <ol className="card stagger divide-y divide-line !p-0">

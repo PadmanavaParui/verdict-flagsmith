@@ -66,6 +66,8 @@ Every step is a ledger entry: `FLAG_PROPOSED` (with the flag's state before), `F
 3. `npm install`, then `npm run dev` and open http://localhost:3000/flags.
 4. `npm run flags:check` connects as an MCP client and runs one change of each kind: a development flip (applied), a production rollout (held for you on the Flags page) and a kill switch (blocked). Approve the held one and watch it change in the Flagsmith dashboard.
 
+**Limits of the flag gate, stated plainly.** There is no login: the Flags page and its approve, reject and undo endpoints trust whoever can reach the server, so in a real deployment they belong behind your SSO. Only environment defaults are changed (not segment or identity overrides). The policy is server configuration, not a signed document like the payment mandate.
+
 **Demo video outline:** [docs/flagsmith-demo-script.md](docs/flagsmith-demo-script.md).
 
 The flag gate is covered by unit tests in [src/flags/gate.test.ts](src/flags/gate.test.ts), [src/mcp/server.test.ts](src/mcp/server.test.ts) and [src/ai/flag-agent.test.ts](src/ai/flag-agent.test.ts): every rule, approve, reject and undo, Flagsmith refusing a write, and the exact REST calls for both kinds of environment. It was also run end to end against Flagsmith Cloud.

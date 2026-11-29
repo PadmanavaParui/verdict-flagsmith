@@ -32,7 +32,7 @@ export type FlagsmithClient = {
    * The latest published change to one flag's environment default, from Flagsmith's own version history, or null
    * when Flagsmith keeps no history for it (environments without feature versioning v2).
    */
-  lastChange(environment: string, feature: string): Promise<LastChange | null>;
+  lastChange(environment: string, feature: string, opts?: { fresh?: boolean }): Promise<LastChange | null>;
 };
 
 export class FlagsmithError extends Error {}
@@ -165,11 +165,11 @@ export function createFlagsmithRestClient(opts: { apiKey: string; projectId: str
         value: updated ? asValue(updated.feature_state_value) : (change.value ?? asValue(state.feature_state_value)),
       };
     },
-    async lastChange(environment, feature) {
+    async lastChange(environment, feature, readOpts) {
       const key = envKey(environment);
       const cacheKey = `${key}/${feature}`;
       const hit = historyCache.get(cacheKey);
-      if (hit && Date.now() - hit.t < HISTORY_TTL_MS) return hit.value;
+      if (!readOpts?.fresh && hit && Date.now() - hit.t < HISTORY_TTL_MS) return hit.value;
       const value = await readLastChange(key, feature);
       historyCache.set(cacheKey, { t: Date.now(), value });
       return value;

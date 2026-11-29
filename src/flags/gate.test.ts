@@ -96,6 +96,14 @@ describe("flag gate", () => {
     expect((await gate.propose({ environment: "development", feature: "dark_mode", enabled: false, reason: "y", source: "mcp" })).change.status).toBe("APPLIED");
   });
 
+  it("checks history fresh for every proposal, never from a cache", async () => {
+    const asked: (boolean | undefined)[] = [];
+    const spy: FlagsmithClient = { ...flagsmith, lastChange: (e, f, o) => (asked.push(o?.fresh), flagsmith.lastChange(e, f, o)) };
+    gate = createFlagGate({ db, ledger, flagsmith: spy, policy: DEFAULT_FLAG_POLICY });
+    await gate.propose({ environment: "development", feature: "dark_mode", enabled: false, reason: "x", source: "mcp" });
+    expect(asked).toEqual([true]);
+  });
+
   it("an allowed change is never shown as waiting for approval, even mid-write", async () => {
     let seen: string | undefined;
     const slow: FlagsmithClient = { ...flagsmith, setFlag: async (env, f, c) => ((seen = gate.list()[0]?.status), flagsmith.setFlag(env, f, c)) };
@@ -223,10 +231,12 @@ describe("Flagsmith REST client", () => {
   });
 
   it("reads the latest live version from Flagsmith's history and tells Verdict's changes from a person's", async () => {
+    let calls = 0;
     const fakeFetch = (async (url: string) => {
+      calls++;
       const reply = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
       if (url.includes("/features/?")) return reply({ results: [{ id: 7, name: "dark_mode" }] });
-      if (url.endsWith("/environments/ENVKEY/")) return reply({ id: 99, use_v2_feature_versioning: true });
+      if (url.endsWith("/environments/ENVKEY-H/")) return reply({ id: 99, use_v2_feature_versioning: true });
       if (url.endsWith("/environments/99/features/7/versions/"))
         return reply({ results: [
           { is_live: true, live_from: "2026-11-29T10:00:00Z", description: "Verdict fc_1: older" },
@@ -235,9 +245,15 @@ describe("Flagsmith REST client", () => {
         ] });
       return reply({ results: [] });
     }) as unknown as typeof fetch;
-    const client = createFlagsmithRestClient({ apiKey: "k", projectId: "12", environments: { development: "ENVKEY" }, fetch: fakeFetch });
+    const client = createFlagsmithRestClient({ apiKey: "k", projectId: "12", environments: { development: "ENVKEY-H" }, fetch: fakeFetch });
     expect(await client.lastChange("development", "dark_mode")).toEqual({ at: "2026-11-29T11:00:00Z", byVerdict: false, note: null });
     expect(await client.lastChange("development", "nope")).toBeNull();
+    // A cached answer is reused, unless the caller needs a fresh one.
+    const before = calls;
+    await client.lastChange("development", "dark_mode");
+    expect(calls).toBe(before);
+    await client.lastChange("development", "dark_mode", { fresh: true });
+    expect(calls).toBeGreaterThan(before);
   });
 
   it("publishes a new feature version in environments that use feature versioning v2", async () => {

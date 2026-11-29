@@ -113,7 +113,8 @@ export function createFlagGate(deps: { db: Db; ledger: Ledger; flagsmith: Flagsm
       }
       // Flagsmith's own history says whether a person changed this flag outside Verdict. If it cannot be read,
       // the other rules still apply.
-      if (current) lastChange = await flagsmith.lastChange(environment, change.feature).catch(() => null);
+      // Always a fresh read: a cached answer could miss a change a person made seconds ago.
+      if (current) lastChange = await flagsmith.lastChange(environment, change.feature, { fresh: true }).catch(() => null);
     }
 
     const id = `fc_${randomUUID()}`;

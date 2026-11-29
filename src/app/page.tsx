@@ -1,6 +1,8 @@
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Flag } from "lucide-react";
+import { connection } from "next/server";
 import Link from "next/link";
 import { LiveStatus } from "@/components/LiveStatus";
+import { readFlag } from "@/flags/sdk";
 
 const STEPS = [
   {
@@ -34,7 +36,10 @@ const WHO = [
   ["Writing the evidence notes", "AI model", "Code rejects any ledger entry it cites that does not exist"],
 ];
 
-export default function Home() {
+export default async function Home() {
+  // Read per request, so turning show_demo_button on or off in Flagsmith takes effect on the next page load.
+  await connection();
+  const showDemoButton = await readFlag("show_demo_button");
   return (
     <main className="page">
       <div className="grid grid-cols-1 items-center gap-10 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
@@ -55,6 +60,12 @@ export default function Home() {
             <Link href="/disputes" className="btn btn-lg">
               See a settled dispute
             </Link>
+            {showDemoButton.enabled && (
+              <Link href="/flags" data-testid="demo-button" className="btn btn-lg">
+                <Flag aria-hidden="true" size={16} strokeWidth={1.5} />
+                Try the flag gate demo
+              </Link>
+            )}
           </div>
         </div>
         <LiveStatus />

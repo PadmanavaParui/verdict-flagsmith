@@ -8,8 +8,8 @@ export type Mode = "ENFORCE" | "OBSERVE";
 export const MODE_EVENT = "gate-mode-changed";
 
 /**
- * The Enforce / Observe switch. It sits in the sidebar of every page, and while the gate is in Observe mode
- * a bar across the top says so, because in that mode nothing is stopped.
+ * The Enforce / Observe switch for the payment gate. It sits in the sidebar of every page; ObserveBar shows
+ * a bar on payment pages while the gate only observes, because in that mode nothing is stopped.
  */
 export function ModeSwitch() {
   const [mode, setMode] = useState<Mode | null>(null);
@@ -38,15 +38,16 @@ export function ModeSwitch() {
       if (!res.ok) throw new Error(String(res.status));
       setMode(next);
       setState("ready");
-      window.dispatchEvent(new CustomEvent(MODE_EVENT, { detail: next }));
     } catch {
       setState("error");
     }
   }
 
-  // Lets the page make room for the Observe bar (see globals.css).
+  // Tells the Observe bar (and anything else listening) the current mode, including the first one loaded.
   useEffect(() => {
-    if (mode) document.documentElement.dataset.gate = mode;
+    if (!mode) return;
+    document.documentElement.dataset.gate = mode;
+    window.dispatchEvent(new CustomEvent(MODE_EVENT, { detail: mode }));
   }, [mode]);
 
   const option = (value: Mode, label: string, activeClass: string) => (
@@ -83,15 +84,6 @@ export function ModeSwitch() {
           </span>
         )}
       </div>
-      {mode === "OBSERVE" && (
-        <div
-          data-testid="observe-banner"
-          role="status"
-          className="fixed inset-x-0 top-0 z-30 flex h-9 items-center justify-center bg-[#f2c14e] px-6 text-center text-sm font-medium text-foreground lg:left-64"
-        >
-          Observe mode: the gate records what it would have decided but does not stop any payment.
-        </div>
-      )}
     </>
   );
 }

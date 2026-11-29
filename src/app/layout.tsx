@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { ModeSwitch } from "@/components/ModeSwitch";
 import { NavLinks } from "@/components/NavLinks";
+import { ObserveBar } from "@/components/ObserveBar";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -41,6 +42,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             </p>
           </div>
         </aside>
+        <Suspense>
+          <ObserveBar />
+        </Suspense>
         <div className="shell-content min-w-0 flex-1">{children}</div>
       </body>
     </html>

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { describeEntry } from "@/ledger/describe";
+import { summarizeEntry } from "@/ledger/describe";
 import type { LedgerEntry } from "@/ledger/ledger";
 import { Orb } from "@/components/Orb";
 import { atLeast } from "@/ui/min-duration";
@@ -62,7 +62,7 @@ export function LiveStatus() {
             <span className="w-8 shrink-0 font-mono text-xs text-muted">#{e.seq}</span>
             <span className="min-w-0 flex-1 text-sm">
               <span className="font-mono text-xs text-secondary">{e.type}</span>
-              <span className="block truncate text-secondary">{describeEntry(e).replace(/^#\d+ \S+ \S+: /, "")}</span>
+              <span className="block truncate text-secondary">{summarizeEntry(e)}</span>
             </span>
             <span className="hidden font-mono text-xs text-muted sm:block">{e.hash.slice(0, 8)}</span>
           </li>

@@ -2,7 +2,7 @@
 
 import { Check, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { describeEntry } from "@/ledger/describe";
+import { summarizeEntry } from "@/ledger/describe";
 import type { LedgerEntry, VerifyResult } from "@/ledger/ledger";
 import { Orb, OrbPanel } from "@/components/Orb";
 import { atLeast } from "@/ui/min-duration";
@@ -216,7 +216,7 @@ export default function LedgerPage() {
                         {broken && <span className="text-xs font-semibold text-bad">does not match its hash</span>}
                         {untrusted && <span className="text-xs text-muted">after the break</span>}
                       </div>
-                      <p className="mt-1 text-sm">{describeEntry(e).replace(/^#\d+ \S+ \S+: /, "") || "(no summary)"}</p>
+                      <p className="mt-1 text-sm">{summarizeEntry(e) || "(no summary)"}</p>
                       <p className="mt-1 font-mono text-[0.7rem] text-muted">
                         prev {e.prev_hash.slice(0, 12)}… → hash {e.hash.slice(0, 12)}…
                         {e.intent_id && <span className="ml-3">{e.intent_id}</span>}

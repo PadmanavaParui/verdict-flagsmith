@@ -61,6 +61,14 @@ function nextStep(d: Detail): string | null {
   return null;
 }
 
+/** "RESOLVED_SELLER_FAVOUR" -> "Resolved in the seller's favour". */
+function resolvedText(outcome: unknown): string {
+  const o = String(outcome ?? "").toLowerCase();
+  if (o.includes("seller")) return "Resolved in the seller's favour";
+  if (o.includes("buyer")) return "Resolved in the buyer's favour";
+  return o ? `Resolved: ${o.replace(/_/g, " ").replace(/^resolved /, "")}` : "Resolved";
+}
+
 async function call(url: string, init?: RequestInit) {
   const res = await fetch(url, init);
   const json = await res.json().catch(() => ({}));
@@ -244,7 +252,7 @@ export default function DisputesPage() {
                   </span>
                   <span className={`mt-2 block text-sm font-medium ${BADGE[r.classification].tone}`}>{BADGE[r.classification].label}</span>
                   <span className="mt-1 block text-xs text-muted">
-                    {r.status === "RESOLVED" ? `Resolved: ${words(r.outcome)}` : `${words(r.status)}, ${words(r.stage)} stage`}
+                    {r.status === "RESOLVED" ? resolvedText(r.outcome) : `${words(r.status)}, ${words(r.stage)} stage`}
                   </span>
                 </button>
               </li>

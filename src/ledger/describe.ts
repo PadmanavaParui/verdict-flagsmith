@@ -35,3 +35,9 @@ export function describeEntry(e: LedgerEntry): string {
   };
   return `#${e.seq} ${e.ts} ${e.type}: ${detail[e.type] ?? ""}`;
 }
+
+/** The entry's one-liner without the seq/time/type prefix, as a sentence for the screen. */
+export function summarizeEntry(e: LedgerEntry): string {
+  const text = describeEntry(e).replace(/^#\d+ \S+ \S+: /, "");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}

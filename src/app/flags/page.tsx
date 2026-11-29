@@ -26,7 +26,12 @@ const STATUS_BADGE: Record<FlagChange["status"], string> = {
 };
 const RULE_TEXT: Record<string, string> = { AUTO: "agents may change", APPROVAL: "a person approves every change", BLOCKED: "agents blocked" };
 
-const time = (ts: string) => ts.replace("T", " ").replace(/\.\d+Z$/, " UTC");
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "2026-11-29T13:17:28.000Z" -> "29 Nov, 13:17 UTC": short, and the same on the server and in every browser. */
+const time = (ts: string) => {
+  const m = /^\d{4}-(\d{2})-(\d{2})T(\d{2}:\d{2})/.exec(ts);
+  return m ? `${Number(m[2])} ${MONTHS[Number(m[1]) - 1]}, ${m[3]} UTC` : ts;
+};
 const what = (c: Pick<FlagChange, "enabled" | "value">) => `${c.enabled ? "on" : "off"}${c.value !== null ? `, value ${JSON.stringify(c.value)}` : ""}`;
 
 async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -275,8 +280,8 @@ export default function FlagsPage() {
 
           <section className="mt-8 grid gap-4 lg:grid-cols-2" aria-label="Environments">
             {data.environments.map((env) => (
-              <div key={env.name} className="card">
-                <div className="flex items-center justify-between gap-3">
+              <div key={env.name} className="card min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                   <h2 className="font-mono text-base font-semibold">{env.name}</h2>
                   <span className={`badge ${env.rule === "AUTO" ? "badge-ok" : env.rule === "APPROVAL" ? "badge-warn" : "badge-bad"}`}>{RULE_TEXT[env.rule] ?? env.rule}</span>
                 </div>
@@ -285,22 +290,24 @@ export default function FlagsPage() {
                 ) : (
                   <ul className="mt-3 [&>li+li]:border-t [&>li+li]:border-t-line">
                     {env.flags.map((f) => (
-                      <li key={f.feature} className="flex items-center justify-between gap-3 py-2">
+                      <li key={f.feature} className="flex items-center justify-between gap-3 py-2.5">
                         <div className="min-w-0">
                           <p className="font-mono text-sm">{f.feature}</p>
                           {(f.description || f.value !== null) && (
                             <p className="truncate text-xs text-muted">
-                              {f.description}
-                              {f.value !== null && ` · value ${JSON.stringify(f.value)}`}
+                              {[f.description, f.value !== null ? `value ${JSON.stringify(f.value)}` : null].filter(Boolean).join(" · ")}
                             </p>
                           )}
                           {lastChanges[`${env.name}/${f.feature}`] && (
                             <p className={`text-xs ${lastChanges[`${env.name}/${f.feature}`]!.byVerdict ? "text-muted" : "text-warn"}`} title={lastChanges[`${env.name}/${f.feature}`]!.note ?? undefined}>
-                              {lastChanges[`${env.name}/${f.feature}`]!.byVerdict ? "Last changed through Verdict" : "Last changed directly in Flagsmith"} · {time(lastChanges[`${env.name}/${f.feature}`]!.at)}
+                              {lastChanges[`${env.name}/${f.feature}`]!.byVerdict ? "Last changed through Verdict" : "Last changed directly in Flagsmith"} · <span className="whitespace-nowrap">{time(lastChanges[`${env.name}/${f.feature}`]!.at)}</span>
                             </p>
                           )}
                         </div>
-                        <span className={`badge ${f.enabled ? "badge-ok" : ""}`}>{f.enabled ? "On" : "Off"}</span>
+                        <span className={`state-pill ${f.enabled ? "state-pill-on" : ""}`}>
+                          <span aria-hidden="true" className="state-dot" />
+                          {f.enabled ? "On" : "Off"}
+                        </span>
                       </li>
                     ))}
                   </ul>

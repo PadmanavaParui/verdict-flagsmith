@@ -1,0 +1,51 @@
+{
+  "name": "verdict",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "test": "vitest run",
+    "paypal:ping": "tsx --env-file-if-exists=.env.local scripts/paypal-ping.ts",
+    "webhook:setup": "tsx --env-file-if-exists=.env.local scripts/webhook-setup.ts",
+    "purchase": "tsx --env-file-if-exists=.env.local scripts/purchase.ts",
+    "agent": "tsx --env-file-if-exists=.env.local scripts/agent.ts",
+    "desk": "tsx --env-file-if-exists=.env.local scripts/desk.ts",
+    "seed": "tsx --env-file-if-exists=.env.local scripts/seed.ts",
+    "eval": "tsx --env-file-if-exists=.env.local scripts/eval.ts",
+    "mcp:check": "tsx scripts/mcp-check.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/google": "^4.0.114",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@paypal/agent-toolkit": "^1.11.0",
+    "ai": "^7.0.166",
+    "better-sqlite3": "^13.0.3",
+    "canonicalize": "^5.1.0",
+    "lucide-react": "^1.72.0",
+    "next": "16.4.6",
+    "pdf-lib": "^1.17.1",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "thinking-orbs": "^0.3.2",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.20.5",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.4.6",
+    "tailwindcss": "4.3.3",
+    "tsx": "^4.23.15",
+    "typescript": "^5",
+    "vitest": "^5.1.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

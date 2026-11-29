@@ -1,0 +1,362 @@
+@import "tailwindcss";
+
+/* One light theme, so the app looks the same on every machine and in screen recordings. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Direction: an evidence desk in three colours. Cream and black do all the work; burnt orange goes on the
+ * one main button of a screen and nowhere else. Green, red and amber appear only where they carry meaning
+ * (allowed, blocked, waiting).
+ */
+:root {
+  --background: #f6f0e4; /* cream */
+  --surface: #fffdf8; /* card */
+  --surface-2: #efe7d8; /* table heads, quiet fills */
+  --surface-3: #e6dccb; /* pressed, tracks */
+  --foreground: #141210; /* black */
+  --secondary: #4b463e;
+  --muted: #6b6458;
+  --line: rgba(20, 18, 16, 0.12); /* hairline */
+  --line-strong: rgba(20, 18, 16, 0.24);
+  --accent: #bf4f00; /* burnt orange; the main button only */
+  --accent-hover: #a54400;
+  --accent-on-dark: #f08a3c; /* the logo slashes on the black sidebar */
+  --ok: #15803d;
+  --warn: #a16207;
+  --bad: #c8281e;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-secondary: var(--secondary);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  /* Kept as names used across pages; they resolve to quiet neutrals, not tinted washes. */
+  --color-accent-soft: var(--surface-2);
+  --color-ok-soft: var(--surface);
+  --color-warn-soft: var(--surface);
+  --color-bad-soft: var(--surface);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: 2px;
+}
+
+/* While the gate only observes, a bar says so above the content; make room for it. */
+html[data-gate="OBSERVE"] .shell-content {
+  padding-top: 2.25rem;
+}
+
+/* Shared building blocks. In the components layer so a utility class on the same element wins. */
+@layer components {
+.page {
+  width: 100%;
+  max-width: 76rem;
+  padding: 2.5rem 2rem 4rem;
+}
+.page-title {
+  font-size: 1.875rem;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.lede {
+  margin-top: 0.5rem;
+  max-width: 42rem;
+  color: var(--secondary);
+  font-size: 0.9375rem;
+  line-height: 1.55;
+}
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  padding: 1.25rem;
+}
+/* A small label above a title. Sentence case, quiet. */
+.eyebrow {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--muted);
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  height: 2.25rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--line-strong);
+  padding: 0 0.875rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  background: var(--surface);
+  color: var(--foreground);
+  cursor: pointer;
+  transition: background-color 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease), transform 150ms var(--ease);
+}
+.btn:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.btn-lg {
+  height: 2.75rem;
+  padding: 0 1.125rem;
+  font-size: 0.9375rem;
+}
+.btn-primary,
+.btn-accent {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.btn-primary:hover:not(:disabled),
+.btn-accent:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+.btn-ok {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: #fff;
+}
+.btn-bad {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: #fff;
+}
+.btn-warn {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.btn-ok:hover:not(:disabled) {
+  background: #126c33;
+  border-color: #126c33;
+}
+.btn-bad:hover:not(:disabled) {
+  background: #a82018;
+  border-color: #a82018;
+}
+.btn-warn:hover:not(:disabled) {
+  background: var(--warn);
+  color: #fff;
+}
+.notice {
+  border-radius: 0.625rem;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line-strong);
+  background: var(--surface);
+  padding: 0.75rem 1rem;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.notice-ok {
+  border-left-color: var(--ok);
+}
+.notice-bad {
+  border-left-color: var(--bad);
+  color: var(--bad);
+}
+.notice-warn {
+  border-left-color: var(--warn);
+}
+.field {
+  margin-top: 0.375rem;
+  width: 100%;
+  border-radius: 0.5rem;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  padding: 0.5rem 0.75rem;
+  font-size: 0.9375rem;
+  transition: border-color 150ms var(--ease);
+}
+.field:hover {
+  border-color: var(--muted);
+}
+.field:focus {
+  outline: 2px solid var(--foreground);
+  outline-offset: 1px;
+  border-color: var(--foreground);
+}
+/* Meta text: counts, states, categories. Quiet text, not a pill. */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--muted);
+}
+.badge-ok {
+  color: var(--ok);
+  font-weight: 500;
+}
+.badge-warn {
+  color: var(--warn);
+  font-weight: 500;
+}
+.badge-bad {
+  color: var(--bad);
+  font-weight: 500;
+}
+.badge-accent {
+  color: var(--accent);
+  font-weight: 500;
+}
+/* A suggestion the user can click to fill a field. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  height: 1.75rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 0 0.625rem;
+  font-size: 0.8125rem;
+  color: var(--secondary);
+  cursor: pointer;
+  transition: background-color 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease);
+}
+.chip:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+  color: var(--foreground);
+}
+.chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.kbd-id {
+  font-family: var(--font-geist-mono), monospace;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.skeleton {
+  border-radius: 0.5rem;
+  background: var(--surface-3);
+}
+/* Motion. One easing curve, short distances, opacity and transform only. */
+/* A result arriving: a decision card, a notice, a verify banner. */
+.rise {
+  animation: rise 420ms var(--ease) both;
+}
+.fade-in {
+  animation: fade 260ms var(--ease) both;
+}
+/* Every page arrives the same way on navigation. */
+.page-enter {
+  animation: page-in 460ms var(--ease) both;
+}
+/* The children of a list or grid arrive one after another, six at most; the rest come with the last. */
+.stagger > * {
+  animation: rise 460ms var(--ease) both;
+  animation-delay: 300ms;
+}
+.stagger > :nth-child(1) { animation-delay: 60ms; }
+.stagger > :nth-child(2) { animation-delay: 110ms; }
+.stagger > :nth-child(3) { animation-delay: 160ms; }
+.stagger > :nth-child(4) { animation-delay: 210ms; }
+.stagger > :nth-child(5) { animation-delay: 260ms; }
+/* A bar that grows to its value instead of appearing at it. */
+.grow-x {
+  transform-origin: left center;
+  animation: grow-x 700ms var(--ease) both;
+  transition: width 500ms var(--ease);
+}
+/* A panel swapping its content, for example a different dispute being opened. */
+.swap {
+  animation: swap 320ms var(--ease) both;
+}
+/* A line that draws itself under a heading. */
+.draw-line {
+  transform-origin: left center;
+  animation: grow-x 600ms var(--ease) 120ms both;
+}
+.card-link {
+  transition: border-color 180ms var(--ease), background-color 180ms var(--ease);
+}
+.arrow-nudge {
+  transition: transform 180ms var(--ease), color 180ms var(--ease);
+}
+.group:hover .arrow-nudge {
+  transform: translateX(3px);
+}
+details[open] > :not(summary) {
+  animation: fade 260ms var(--ease) both;
+}
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes grow-x {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes swap {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rise,
+  .fade-in,
+  .page-enter,
+  .stagger > *,
+  .grow-x,
+  .swap,
+  .draw-line,
+  details[open] > :not(summary) {
+    animation: none;
+  }
+  .group:hover .arrow-nudge {
+    transform: none;
+  }
+  .btn {
+    transition: none;
+  }
+}

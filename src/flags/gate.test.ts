@@ -116,6 +116,7 @@ describe("Flagsmith REST client", () => {
       const reply = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
       if (url.includes("/features/")) return reply({ results: [{ id: 7, name: "new_checkout", description: "d" }] });
       if (init.method === "PATCH") return reply({ id: 70, feature: 7, enabled: true, feature_state_value: null });
+      if (url.endsWith("/environments/ENVKEY/")) return reply({ id: 99, use_v2_feature_versioning: false });
       return reply({ results: [{ id: 70, feature: 7, enabled: false, feature_state_value: null, identity: null, feature_segment: null }, { id: 71, feature: 7, enabled: true, feature_state_value: null, identity: 5 }] });
     }) as unknown as typeof fetch;
     const client = createFlagsmithRestClient({ apiKey: "k", projectId: "12", environments: parseEnvironments("Production=ENVKEY"), fetch: fakeFetch });
@@ -125,5 +126,31 @@ describe("Flagsmith REST client", () => {
     expect(patch.url).toBe("https://api.flagsmith.com/api/v1/environments/ENVKEY/featurestates/70/");
     expect(patch.auth).toBe("Api-Key k");
     expect(JSON.parse(patch.body!)).toEqual({ enabled: true });
+  });
+
+  it("publishes a new feature version in environments that use feature versioning v2", async () => {
+    const calls: { method: string; url: string; body?: string }[] = [];
+    let live = { id: 70, feature: 7, enabled: false, feature_state_value: "old", identity: null, feature_segment: null };
+    const fakeFetch = (async (url: string, init: RequestInit) => {
+      calls.push({ method: init.method!, url, body: init.body as string | undefined });
+      const reply = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
+      if (url.includes("/features/?")) return reply({ results: [{ id: 7, name: "pricing_banner", description: null }] });
+      if (url.endsWith("/environments/ENVKEY/")) return reply({ id: 99, use_v2_feature_versioning: true });
+      if (init.method === "POST") {
+        const fs = JSON.parse(init.body as string).feature_states_to_update[0];
+        live = { ...live, id: 71, enabled: fs.enabled, feature_state_value: fs.feature_state_value.string_value };
+        return reply({ uuid: "v", published: true }, 201);
+      }
+      return reply({ results: [live] });
+    }) as unknown as typeof fetch;
+    const client = createFlagsmithRestClient({ apiKey: "k", projectId: "12", environments: { production: "ENVKEY" }, fetch: fakeFetch });
+    expect(await client.setFlag("production", "pricing_banner", { enabled: true, value: "new" })).toEqual({ feature: "pricing_banner", description: null, enabled: true, value: "new" });
+    const post = calls.find((c) => c.method === "POST")!;
+    expect(post.url).toBe("https://api.flagsmith.com/api/v1/environments/99/features/7/versions/");
+    expect(JSON.parse(post.body!)).toEqual({ publish_immediately: true, feature_states_to_update: [{ feature_segment: null, enabled: true, feature_state_value: { type: "unicode", string_value: "new" } }] });
+    expect(calls.some((c) => c.method === "PATCH")).toBe(false);
+    // Turning a flag on without a value keeps its current value.
+    await client.setFlag("production", "pricing_banner", { enabled: false });
+    expect(JSON.parse(calls.filter((c) => c.method === "POST")[1].body!).feature_states_to_update[0].feature_state_value.string_value).toBe("new");
   });
 });

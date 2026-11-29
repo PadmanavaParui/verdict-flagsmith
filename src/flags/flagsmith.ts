@@ -93,6 +93,18 @@ export function createFlagsmithRestClient(opts: { apiKey: string; projectId: str
       const f = features.find((x) => x.name === feature);
       const state = f && defaults.get(f.id);
       if (!f || !state) throw new FlagsmithError(`Flag "${feature}" does not exist in ${environment}.`);
+      const env = (await call("GET", `/environments/${key}/`)) as { id: number; use_v2_feature_versioning?: boolean };
+      if (env.use_v2_feature_versioning) {
+        // Feature versioning v2: a change is a new version of the feature's environment state, published at once.
+        // (A direct PATCH on the feature state is refused with 400 in these environments.)
+        const value = change.value !== undefined ? change.value : asValue(state.feature_state_value);
+        await call("POST", `/environments/${env.id}/features/${f.id}/versions/`, {
+          publish_immediately: true,
+          feature_states_to_update: [{ feature_segment: null, enabled: change.enabled, feature_state_value: { type: "unicode", string_value: value } }],
+        });
+        const live = (await load(environment)).defaults.get(f.id);
+        return { feature, description: f.description ?? null, enabled: live?.enabled ?? change.enabled, value: live ? asValue(live.feature_state_value) : value };
+      }
       const body: Record<string, unknown> = { enabled: change.enabled };
       if (change.value !== undefined) body.feature_state_value = change.value;
       const updated = (await call("PATCH", `/environments/${key}/featurestates/${state.id}/`, body)) as FeatureState | null;

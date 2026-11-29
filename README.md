@@ -46,7 +46,10 @@ Every step is a ledger entry: `FLAG_PROPOSED` (with the flag's state before), `F
 - **Admin REST API** ([src/flags/flagsmith.ts](src/flags/flagsmith.ts)), authenticated with an Organisation API key (`Authorization: Api-Key <key>`):
   - `GET /api/v1/projects/{project}/features/` for flag names and descriptions
   - `GET /api/v1/environments/{env key}/featurestates/` for each environment's default state (identity and segment overrides are left alone)
-  - `PATCH /api/v1/environments/{env key}/featurestates/{id}/` with `enabled` and `feature_state_value` to apply an approved change
+  - `GET /api/v1/environments/{env key}/` to see whether the environment uses feature versioning v2 (new Flagsmith projects do)
+  - v2 environments: `POST /api/v1/environments/{env id}/features/{feature id}/versions/` with `publish_immediately: true` and the new state, so each approved change is a new, published feature version in Flagsmith's own history. A direct update is refused with 400 in these environments
+  - older environments: `PATCH /api/v1/environments/{env key}/featurestates/{id}/` with `enabled` and `feature_state_value`
+- **Node SDK** (`@flagsmith/nodejs`, [src/flags/sdk.ts](src/flags/sdk.ts)): the home page reads `show_demo_button` on every request and shows a "Try the flag gate demo" button when it is on
 - Works with Flagsmith Cloud or self-hosted (`FLAGSMITH_API_URL=http://localhost:8000/api/v1`).
 - Without `FLAGSMITH_API_KEY` the app uses an in-memory stand-in with the same four demo flags, so it runs with no account.
 

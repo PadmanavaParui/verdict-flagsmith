@@ -47,7 +47,7 @@ export function createFlagAgentTools(gate: FlagGate, steps: FlagAgentStep[]) {
       }),
       execute: traced("propose_flag_change", async ({ environment, feature, enabled, value, reason }: { environment: string; feature: string; enabled: boolean; value?: string | null; reason: string }) => {
         const r = await gate.propose({ environment, feature, enabled, ...(value !== undefined && { value }), reason, source: "built-in agent" });
-        return { status: r.change.status, decision: r.change.decision, rule: r.change.rule, message: r.message };
+        return { status: r.change.status, decision: r.change.decision, rule: r.change.rule, before: r.change.before, message: r.message };
       }),
     }),
   };

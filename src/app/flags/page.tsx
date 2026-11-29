@@ -3,11 +3,11 @@
 import { Bot, Check, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Orb, OrbPanel } from "@/components/Orb";
-import type { FlagState } from "@/flags/flagsmith";
+import type { FlagState, LastChange } from "@/flags/flagsmith";
 import type { FlagChange } from "@/flags/gate";
 import type { FlagPolicy } from "@/flags/policy";
 
-type Env = { name: string; rule: string; flags: FlagState[]; error: string | null };
+type Env = { name: string; rule: string; flags: (FlagState & { last_change?: LastChange | null })[]; error: string | null };
 type Data = { source: "flagsmith" | "fake"; policy: FlagPolicy; environments: Env[]; changes: FlagChange[] };
 type Notice = { tone: "ok" | "bad" | "warn"; text: string } | null;
 type AgentRun = { text: string; steps: { tool: string; input: Record<string, unknown>; output: Record<string, unknown> }[] };
@@ -17,6 +17,7 @@ const EXAMPLES = ["Turn on new_checkout everywhere", "Switch dark_mode off in de
 const STATUS_BADGE: Record<FlagChange["status"], string> = {
   APPLIED: "badge-ok",
   AWAITING_APPROVAL: "badge-warn",
+  APPLYING: "badge-warn",
   BLOCKED: "badge-bad",
   FAILED: "badge-bad",
   REJECTED: "badge",
@@ -51,12 +52,16 @@ export default function FlagsPage() {
     try {
       setAgentRun(await getJson<AgentRun>("/api/flags/agent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ task }) }));
       await load();
+      void loadHistory();
     } catch (err) {
       setAgentError(err instanceof Error ? err.message : "The agent run failed.");
     } finally {
       setAgentBusy(false);
     }
   }
+
+  // Who last changed each flag, from Flagsmith's version history: one call per flag, so refreshed less often.
+  const [lastChanges, setLastChanges] = useState<Record<string, LastChange | null>>({});
 
   const load = useCallback(async () => {
     try {
@@ -67,15 +72,29 @@ export default function FlagsPage() {
     }
   }, []);
 
+  const loadHistory = useCallback(async () => {
+    try {
+      const d = await getJson<Data>("/api/flags?history=1");
+      setLastChanges(Object.fromEntries(d.environments.flatMap((e) => e.flags.map((f) => [`${e.name}/${f.feature}`, f.last_change ?? null]))));
+    } catch {
+      // History is extra information; the page works without it.
+    }
+  }, []);
+
   useEffect(() => {
     // New proposals arrive from agents over MCP, so keep the page current.
-    const first = setTimeout(load, 0);
+    const first = setTimeout(() => {
+      void load();
+      void loadHistory();
+    }, 0);
     const t = setInterval(load, 4000);
+    const h = setInterval(loadHistory, 30_000);
     return () => {
       clearTimeout(first);
       clearInterval(t);
+      clearInterval(h);
     };
-  }, [load]);
+  }, [load, loadHistory]);
 
   async function act(id: string, action: "approve" | "reject" | "revert") {
     setBusy(id + action);
@@ -84,6 +103,7 @@ export default function FlagsPage() {
       const r = await getJson<{ message: string; change: FlagChange }>(`/api/flags/changes/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
       setNotice({ tone: r.change.status === "APPLIED" ? "ok" : r.change.status === "FAILED" ? "bad" : "warn", text: r.message });
       await load();
+      void loadHistory();
     } catch (err) {
       setNotice({ tone: "bad", text: err instanceof Error ? err.message : "That did not work. Try again." });
     } finally {
@@ -241,6 +261,11 @@ export default function FlagsPage() {
                               {f.value !== null && ` · value ${JSON.stringify(f.value)}`}
                             </p>
                           )}
+                          {lastChanges[`${env.name}/${f.feature}`] && (
+                            <p className={`text-xs ${lastChanges[`${env.name}/${f.feature}`]!.byVerdict ? "text-muted" : "text-warn"}`} title={lastChanges[`${env.name}/${f.feature}`]!.note ?? undefined}>
+                              {lastChanges[`${env.name}/${f.feature}`]!.byVerdict ? "Last changed through Verdict" : "Last changed directly in Flagsmith"} · {time(lastChanges[`${env.name}/${f.feature}`]!.at)}
+                            </p>
+                          )}
                         </div>
                         <span className={`badge ${f.enabled ? "badge-ok" : ""}`}>{f.enabled ? "On" : "Off"}</span>
                       </li>
@@ -262,6 +287,7 @@ export default function FlagsPage() {
               <li>Never changed by an agent: {data.policy.frozen_flags.map((f) => <code key={f} className="mx-0.5 font-mono">{f}</code>)}</li>
               <li>A person approves every change to: {data.policy.protected_flags.map((f) => <code key={f} className="mx-0.5 font-mono">{f}</code>)}</li>
               <li>After {data.policy.max_auto_changes_per_hour} unattended changes in an hour, the rest wait for a person.</li>
+              <li>If a person changed a flag directly in Flagsmith in the last {data.policy.manual_change_hold_hours} hours, an agent cannot override it without a person.</li>
               <li>Agents cannot create flags, and a change that changes nothing is refused.</li>
             </ul>
           </section>

@@ -27,6 +27,17 @@ Ask your agent something like "turn on new_checkout in production". It gets thre
 
 There is deliberately no tool to approve a change, edit the policy or create a flag, and the agent never sees the Flagsmith API key. Only Verdict's server holds it.
 
+```mermaid
+flowchart LR
+  A["AI agent<br/>(MCP client or built-in)"] -->|propose_flag_change + reason| G{"Flag gate<br/>plain code + policy"}
+  G -->|BLOCK| L[("Hash-chained ledger")]
+  G -->|ESCALATE| P["Flags page:<br/>a person approves or rejects"]
+  G -->|ALLOW| F["Flagsmith Admin API<br/>publish a feature version<br/>with the reason"]
+  P -->|approve| F
+  F --> L
+  F -. "version history:<br/>was the last change made by hand?" .-> G
+```
+
 **The policy** ([src/flags/policy.ts](src/flags/policy.ts), overridable with `FLAG_POLICY_JSON`) is checked in this order; the first rule that does not pass decides:
 
 | Rule | Default | Outcome |
@@ -35,6 +46,7 @@ There is deliberately no tool to approve a change, edit the policy or create a f
 | `FROZEN_FLAG` | `kill_switch_*` can never be changed by an agent | BLOCK |
 | `UNKNOWN_FLAG` | agents cannot create flags | BLOCK |
 | `NO_CHANGE` | a change that changes nothing is refused | BLOCK |
+| `RECENT_MANUAL_CHANGE` | if a person changed the flag directly in Flagsmith in the last 24 hours (read from Flagsmith's version history), an agent cannot quietly override it | ESCALATE |
 | `ENVIRONMENT_APPROVAL` | every `production` change waits for a person | ESCALATE |
 | `PROTECTED_FLAG` | every change to `pricing_*` waits for a person, in any environment | ESCALATE |
 | `RATE_LIMIT` | after 5 unattended changes in an hour, the rest wait | ESCALATE |
@@ -56,6 +68,8 @@ Every step is a ledger entry: `FLAG_PROPOSED` (with the flag's state before), `F
   - v2 environments: `POST /api/v1/environments/{env id}/features/{feature id}/versions/` with `publish_immediately: true` and the new state, so each approved change is a new, published feature version in Flagsmith's own history. A direct update is refused with 400 in these environments
   - older environments: `PATCH /api/v1/environments/{env key}/featurestates/{id}/` with `enabled` and `feature_state_value`
 - **Node SDK** (`@flagsmith/nodejs`, [src/flags/sdk.ts](src/flags/sdk.ts)): the home page reads `show_demo_button` on every request and shows a "Try the flag gate demo" button when it is on
+- `GET /api/v1/environments/{env id}/features/{feature id}/versions/` reads each flag's version history. A live version whose description does not start with `Verdict fc_` was made by a person in Flagsmith, which drives the `RECENT_MANUAL_CHANGE` rule and the "Last changed directly in Flagsmith" note on the Flags page
+- Reads of current flag states use the same flags endpoint the SDKs use (`edge.api.flagsmith.com/api/v1/flags/` with the environment key, about 0.1 s); the Admin API's feature-state listing took about 7 s per call against Flagsmith Cloud
 - Works with Flagsmith Cloud or self-hosted (`FLAGSMITH_API_URL=http://localhost:8000/api/v1`).
 - Without `FLAGSMITH_API_KEY` the app uses an in-memory stand-in with the same four demo flags, so it runs with no account.
 

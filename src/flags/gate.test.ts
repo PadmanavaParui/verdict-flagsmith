@@ -38,9 +38,21 @@ describe("decideFlagChange", () => {
   it("escalates once the hourly limit of unattended changes is used", () => {
     expect(decide({ environment: "development", feature: "new_checkout", enabled: true }, off, 5)).toMatchObject({ decision: "ESCALATE", rule: "RATE_LIMIT" });
   });
+  it("escalates over a recent change a person made outside Verdict, but not over Verdict's own or an old one", () => {
+    const now = new Date("2026-11-29T12:00:00Z");
+    const d = (lastChange: { at: string; byVerdict: boolean; note: null }) =>
+      decideFlagChange({ policy: DEFAULT_FLAG_POLICY, change: { environment: "development", feature: "dark_mode", enabled: true }, current: off, autoChangesLastHour: 0, lastChange, now });
+    expect(d({ at: "2026-11-29T11:00:00Z", byVerdict: false, note: null })).toMatchObject({ decision: "ESCALATE", rule: "RECENT_MANUAL_CHANGE" });
+    expect(d({ at: "2026-11-29T11:00:00Z", byVerdict: true, note: null })).toMatchObject({ decision: "ALLOW" });
+    expect(d({ at: "2026-11-27T11:00:00Z", byVerdict: false, note: null })).toMatchObject({ decision: "ALLOW" });
+  });
+
   it("loads a policy from JSON and rejects a malformed one", () => {
     expect(loadFlagPolicy(undefined)).toBe(DEFAULT_FLAG_POLICY);
     expect(loadFlagPolicy(JSON.stringify({ ...DEFAULT_FLAG_POLICY, max_auto_changes_per_hour: 1 })).max_auto_changes_per_hour).toBe(1);
+    const { manual_change_hold_hours: _omit, ...older } = DEFAULT_FLAG_POLICY;
+    void _omit;
+    expect(loadFlagPolicy(JSON.stringify(older)).manual_change_hold_hours).toBe(24); // older policy files keep working
     expect(() => loadFlagPolicy(JSON.stringify({ environments: { production: "YOLO" } }))).toThrow();
   });
 });
@@ -48,7 +60,7 @@ describe("decideFlagChange", () => {
 describe("flag gate", () => {
   let db: Db;
   let ledger: Ledger;
-  let flagsmith: FlagsmithClient;
+  let flagsmith: ReturnType<typeof createFakeFlagsmith>;
   let gate: ReturnType<typeof createFlagGate>;
   const types = () => ledger.export().entries.map((e) => e.type);
 
@@ -72,6 +84,24 @@ describe("flag gate", () => {
     expect(r.change).toMatchObject({ status: "BLOCKED", rule: "ENVIRONMENT" });
     expect(r.message).toMatch(/not connected/);
     expect(Object.keys(gate.effectivePolicy().environments)).toEqual(["development", "production"]);
+  });
+
+  it("holds a change over a flag a person just set in Flagsmith, then lets Verdict's own changes through", async () => {
+    flagsmith.changeOutsideVerdict("development", "dark_mode", false);
+    const r = await gate.propose({ environment: "development", feature: "dark_mode", enabled: true, reason: "x", source: "mcp" });
+    expect(r.change).toMatchObject({ status: "AWAITING_APPROVAL", rule: "RECENT_MANUAL_CHANGE" });
+    expect(ledger.export().entries[0].payload.last_change).toMatchObject({ byVerdict: false });
+    await gate.approve(r.change.id);
+    expect((await flagsmith.lastChange("development", "dark_mode"))?.byVerdict).toBe(true);
+    expect((await gate.propose({ environment: "development", feature: "dark_mode", enabled: false, reason: "y", source: "mcp" })).change.status).toBe("APPLIED");
+  });
+
+  it("an allowed change is never shown as waiting for approval, even mid-write", async () => {
+    let seen: string | undefined;
+    const slow: FlagsmithClient = { ...flagsmith, setFlag: async (env, f, c) => ((seen = gate.list()[0]?.status), flagsmith.setFlag(env, f, c)) };
+    gate = createFlagGate({ db, ledger, flagsmith: slow, policy: DEFAULT_FLAG_POLICY });
+    await gate.propose({ environment: "development", feature: "dark_mode", enabled: false, reason: "x", source: "mcp" });
+    expect(seen).toBe("APPLYING");
   });
 
   it("never touches Flagsmith for a blocked change", async () => {
@@ -147,6 +177,7 @@ describe("Flagsmith REST client", () => {
       calls.push({ method: init.method!, url, auth: new Headers(init.headers).get("Authorization"), body: init.body as string | undefined });
       const reply = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
       if (url.includes("/features/")) return reply({ results: [{ id: 7, name: "new_checkout", description: "d" }] });
+      if (url === "https://edge.api.flagsmith.com/api/v1/flags/") return reply([{ feature: { id: 7, name: "new_checkout" }, enabled: false, feature_state_value: null }]);
       if (init.method === "PATCH") return reply({ id: 70, feature: 7, enabled: true, feature_state_value: null });
       if (url.endsWith("/environments/ENVKEY/")) return reply({ id: 99, use_v2_feature_versioning: false });
       return reply({ results: [{ id: 70, feature: 7, enabled: false, feature_state_value: null, identity: null, feature_segment: null }, { id: 71, feature: 7, enabled: true, feature_state_value: null, identity: 5 }] });
@@ -160,6 +191,24 @@ describe("Flagsmith REST client", () => {
     expect(JSON.parse(patch.body!)).toEqual({ enabled: true });
   });
 
+  it("reads the latest live version from Flagsmith's history and tells Verdict's changes from a person's", async () => {
+    const fakeFetch = (async (url: string) => {
+      const reply = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
+      if (url.includes("/features/?")) return reply({ results: [{ id: 7, name: "dark_mode" }] });
+      if (url.endsWith("/environments/ENVKEY/")) return reply({ id: 99, use_v2_feature_versioning: true });
+      if (url.endsWith("/environments/99/features/7/versions/"))
+        return reply({ results: [
+          { is_live: true, live_from: "2026-11-29T10:00:00Z", description: "Verdict fc_1: older" },
+          { is_live: true, live_from: "2026-11-29T11:00:00Z", description: null },
+          { is_live: false, live_from: null, description: "draft" },
+        ] });
+      return reply({ results: [] });
+    }) as unknown as typeof fetch;
+    const client = createFlagsmithRestClient({ apiKey: "k", projectId: "12", environments: { development: "ENVKEY" }, fetch: fakeFetch });
+    expect(await client.lastChange("development", "dark_mode")).toEqual({ at: "2026-11-29T11:00:00Z", byVerdict: false, note: null });
+    expect(await client.lastChange("development", "nope")).toBeNull();
+  });
+
   it("publishes a new feature version in environments that use feature versioning v2", async () => {
     const calls: { method: string; url: string; body?: string }[] = [];
     let live = { id: 70, feature: 7, enabled: false, feature_state_value: "old", identity: null, feature_segment: null };
@@ -168,6 +217,7 @@ describe("Flagsmith REST client", () => {
       const reply = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
       if (url.includes("/features/?")) return reply({ results: [{ id: 7, name: "pricing_banner", description: null }] });
       if (url.endsWith("/environments/ENVKEY/")) return reply({ id: 99, use_v2_feature_versioning: true });
+      if (url.endsWith("/flags/")) return reply([{ feature: { id: 7, name: "pricing_banner" }, enabled: live.enabled, feature_state_value: live.feature_state_value }]);
       if (init.method === "POST") {
         const fs = JSON.parse(init.body as string).feature_states_to_update[0];
         live = { ...live, id: 71, enabled: fs.enabled, feature_state_value: fs.feature_state_value.string_value };

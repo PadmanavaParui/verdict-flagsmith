@@ -174,6 +174,8 @@ export function createVerdictMcpServer(deps: McpDeps): McpServer {
         status: r.change.status,
         decision: r.change.decision,
         rule: r.change.rule,
+        before: r.change.before,
+        requested: { enabled: r.change.enabled, value: r.change.value },
         ...(r.after && { flag_now: r.after }),
         message: r.change.status === "AWAITING_APPROVAL" ? `${r.message} Approval page: ${flagsPage}` : r.message,
       });

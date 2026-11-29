@@ -6,10 +6,10 @@
 import { randomUUID } from "node:crypto";
 import type { Db } from "../db";
 import type { Ledger } from "../ledger/ledger";
-import type { FlagsmithClient, FlagState } from "./flagsmith";
+import type { FlagsmithClient, FlagState, LastChange } from "./flagsmith";
 import { decideFlagChange, type FlagDecision, type FlagPolicy, type ProposedChange } from "./policy";
 
-export type FlagChangeStatus = "BLOCKED" | "AWAITING_APPROVAL" | "APPLIED" | "FAILED" | "REJECTED" | "REVERTED";
+export type FlagChangeStatus = "BLOCKED" | "AWAITING_APPROVAL" | "APPLYING" | "APPLIED" | "FAILED" | "REJECTED" | "REVERTED";
 
 export type FlagChange = {
   id: string;
@@ -88,6 +88,7 @@ export function createFlagGate(deps: { db: Db; ledger: Ledger; flagsmith: Flagsm
     // Read the flag's state only for an environment Verdict knows; an unknown one is blocked by the policy.
     let current: { enabled: boolean; value: string | null } | null = null;
     let readError: string | null = null;
+    let lastChange: LastChange | null = null;
     if (flagsmith.environments().includes(environment)) {
       try {
         const flag = (await flagsmith.listFlags(environment)).find((f) => f.feature === change.feature);
@@ -95,26 +96,29 @@ export function createFlagGate(deps: { db: Db; ledger: Ledger; flagsmith: Flagsm
       } catch (err) {
         readError = err instanceof Error ? err.message : String(err);
       }
+      // Flagsmith's own history says whether a person changed this flag outside Verdict. If it cannot be read,
+      // the other rules still apply.
+      if (current) lastChange = await flagsmith.lastChange(environment, change.feature).catch(() => null);
     }
 
     const id = `fc_${randomUUID()}`;
     const ts = now().toISOString();
     const value = change.value ?? null;
-    ledger.append({ type: "FLAG_PROPOSED", intent_id: id, payload: { ...change, value, reason: input.reason, source: input.source, before: current } });
+    ledger.append({ type: "FLAG_PROPOSED", intent_id: id, payload: { ...change, value, reason: input.reason, source: input.source, before: current, ...(lastChange && { last_change: lastChange }) } });
 
     const connected = flagsmith.environments().includes(environment);
     const result = !connected
       ? { decision: "BLOCK" as const, rule: "ENVIRONMENT", reason: `"${environment}" is not connected to Flagsmith in Verdict. Connected: ${flagsmith.environments().join(", ")}.` }
       : readError
       ? { decision: "BLOCK" as const, rule: "FLAGSMITH_UNREACHABLE", reason: `Could not read the flag from Flagsmith: ${readError}` }
-      : decideFlagChange({ policy, change, current, autoChangesLastHour: autoChangesLastHour() });
+      : decideFlagChange({ policy, change, current, autoChangesLastHour: autoChangesLastHour(), lastChange, now: now() });
     ledger.append({ type: "FLAG_DECISION", intent_id: id, payload: { environment, feature: change.feature, decision: result.decision, rule: result.rule, reason: result.reason } });
 
     const status: FlagChangeStatus = result.decision === "BLOCK" ? "BLOCKED" : result.decision === "ESCALATE" ? "AWAITING_APPROVAL" : "APPLIED";
     db.prepare(
       `INSERT INTO flag_changes (id, environment, feature, enabled, value, reason, source, decision, rule, status, before_json, error, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
-    ).run(id, environment, change.feature, change.enabled ? 1 : 0, value, input.reason, input.source, result.decision, result.rule, status === "APPLIED" ? "AWAITING_APPROVAL" : status, current ? JSON.stringify(current) : null, ts, ts);
+    ).run(id, environment, change.feature, change.enabled ? 1 : 0, value, input.reason, input.source, result.decision, result.rule, status === "APPLIED" ? "APPLYING" : status, current ? JSON.stringify(current) : null, ts, ts);
 
     if (result.decision === "BLOCK") return { change: get(id)!, message: `Blocked (${result.rule}): ${result.reason} Nothing was changed. Do not try to get around the gate.` };
     if (result.decision === "ESCALATE") return { change: get(id)!, message: `Escalated (${result.rule}): ${result.reason} Nothing has changed yet. Only a person can approve it, on the Flags page.` };
@@ -127,7 +131,8 @@ export function createFlagGate(deps: { db: Db; ledger: Ledger; flagsmith: Flagsm
     if (!change) throw new FlagGateError("NOT_FOUND", "No such flag change.");
     if (change.status !== "AWAITING_APPROVAL") throw new FlagGateError("NOT_WAITING", `This change is ${change.status}, not waiting for approval.`);
     ledger.append({ type: "FLAG_APPROVED", intent_id: id, payload: { ...base(change), by } });
-    return apply(change, by);
+    setStatus(id, "APPLYING");
+    return apply(get(id)!, by);
   }
 
   /**
@@ -146,7 +151,7 @@ export function createFlagGate(deps: { db: Db; ledger: Ledger; flagsmith: Flagsm
     ledger.append({ type: "FLAG_APPROVED", intent_id: undoId, payload: { ...undo, by } });
     db.prepare(
       `INSERT INTO flag_changes (id, environment, feature, enabled, value, reason, source, decision, rule, status, before_json, error, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'ALLOW', 'PERSON', 'AWAITING_APPROVAL', ?, NULL, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'ALLOW', 'PERSON', 'APPLYING', ?, NULL, ?, ?)`,
     ).run(undoId, undo.environment, undo.feature, undo.enabled ? 1 : 0, undo.value, reason, by, JSON.stringify({ enabled: original.enabled, value: original.value }), ts, ts);
     const result = await apply(get(undoId)!, by);
     if (result.change.status === "APPLIED") setStatus(id, "REVERTED");
@@ -172,9 +177,19 @@ export function createFlagGate(deps: { db: Db; ledger: Ledger; flagsmith: Flagsm
     return { ...policy, environments: Object.fromEntries(Object.entries(policy.environments).filter(([name]) => envs.includes(name))) };
   }
 
-  /** Every connected environment's flags in one read, for agents (fewer round trips, fewer model steps). */
-  async function snapshot() {
-    const environments = await Promise.all(flagsmith.environments().map(async (name) => ({ name, rule: policy.environments[name] ?? "BLOCKED", flags: await flagsmith.listFlags(name) })));
+  /**
+   * Every connected environment's flags in one read, for agents (fewer round trips, fewer model steps).
+   * With history, each flag also says who last changed it according to Flagsmith (one more call per flag, so
+   * the Flags page asks for it only now and then; the gate always checks it for the flag being changed).
+   */
+  async function snapshot({ history = false } = {}) {
+    const environments = await Promise.all(
+      flagsmith.environments().map(async (name) => {
+        const flags = await flagsmith.listFlags(name);
+        const withHistory = history ? await Promise.all(flags.map(async (f) => ({ ...f, last_change: await flagsmith.lastChange(name, f.feature).catch(() => null) }))) : flags;
+        return { name, rule: policy.environments[name] ?? "BLOCKED", flags: withHistory };
+      }),
+    );
     return { policy: effectivePolicy(), environments };
   }
 
